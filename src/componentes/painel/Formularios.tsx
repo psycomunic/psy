@@ -13,6 +13,7 @@ import {
 } from '@/app/painel/acoes';
 import type { Resultado } from '@/app/painel/acoes';
 import { PAPEIS, rotuloPapel, descricaoPapel, type Papel } from '@/lib/papeis';
+import { SERVICOS_CONTRATO_RECORRENTE } from '@/lib/dados/tipos';
 import {
   PERFIS_METRICA,
   rotuloPerfilMetrica,
@@ -115,14 +116,14 @@ export function FormNovaConta() {
             />
           </div>
           <div>
-            <label htmlFor="c-tipo" className={rotulo}>Tipo *</label>
-            <select id="c-tipo" name="tipo" defaultValue="ecommerce" className={`mt-2 ${campo}`}>
-              <option value="ecommerce">Loja online</option>
-              <option value="trafego">Só tráfego</option>
-              <option value="outro">Outro</option>
+            <label htmlFor="c-tipo" className={rotulo}>Modelo de operação *</label>
+            <select id="c-tipo" name="tipo" defaultValue="trafego" className={`mt-2 ${campo}`}>
+              <option value="trafego">Tráfego pago / Negócio local</option>
+              <option value="outro">Site / Assinatura mensal / Social Media</option>
+              <option value="ecommerce">Loja online / E-commerce</option>
             </select>
             <p className="mt-1.5 text-xs leading-relaxed text-cinza">
-              Cliente de tráfego não tem venda de plataforma registrada aqui, e o semáforo de saúde não desconta por ROAS de loja.
+              Ajusta a régua de saúde da conta conforme o tipo de entrega da agência.
             </p>
           </div>
           <div>
@@ -133,37 +134,53 @@ export function FormNovaConta() {
               ))}
             </select>
             <p className="mt-1.5 text-xs leading-relaxed text-cinza">
-              Define se a tela prioriza conversas de WhatsApp, leads, vendas de loja ou alcance. Pode ser alterado depois na tela de Métricas.
+              Define se a tela prioriza conversas de WhatsApp, leads, vendas de loja ou alcance.
             </p>
           </div>
           <div>
-            <label htmlFor="c-seg" className={rotulo}>Segmento</label>
+            <label htmlFor="c-seg" className={rotulo}>Segmento / Nicho</label>
             <input
               id="c-seg"
               name="segmento"
               list="segmentos"
-              placeholder="Chalés, concessionária, moda..."
+              placeholder="Chalés, loja de iPhone, clínica, advocacia..."
               className={`mt-2 ${campo}`}
             />
             <datalist id="segmentos">
-              {['Chalés e pousadas', 'Concessionária', 'Moda', 'Suplementos', 'Casa e decoração', 'Clínica', 'Serviços'].map((s) => (
+              {[
+                'Chalés e pousadas',
+                'Loja de celulares / Eletrônicos',
+                'Concessionária / Veículos',
+                'Clínica / Saúde',
+                'Imobiliária / Construção',
+                'Restaurante / Delivery',
+                'Moda e varejo',
+                'Serviços locais',
+              ].map((s) => (
                 <option key={s} value={s} />
               ))}
             </datalist>
           </div>
           <div>
-            <label htmlFor="c-plat" className={rotulo}>Plataforma</label>
-            {/* Lista dos que aparecem de verdade na base, mas o campo
-                aceita texto: plataforma nova não pode travar o cadastro. */}
+            <label htmlFor="c-plat" className={rotulo}>Plataforma / Tecnologia</label>
             <input
               id="c-plat"
               name="plataforma"
               list="plataformas"
-              placeholder="Só para loja online"
+              placeholder="WordPress, Next.js, Nuvemshop, Hospedi..."
               className={`mt-2 ${campo}`}
             />
             <datalist id="plataformas">
-              {['Nuvemshop', 'VTEX', 'Shopify', 'Tray', 'Magazord', 'WooCommerce', 'Loja Integrada'].map((p) => (
+              {[
+                'Next.js / Vercel',
+                'WordPress / Elementor',
+                'Hospedi',
+                'Nuvemshop',
+                'Shopify',
+                'WooCommerce',
+                'Tray',
+                'VTEX',
+              ].map((p) => (
                 <option key={p} value={p} />
               ))}
             </datalist>
@@ -173,11 +190,55 @@ export function FormNovaConta() {
             <input id="c-site" name="site" type="url" placeholder="https://cliente.com.br" className={`mt-2 ${campo}`} />
           </div>
           <div>
-            <label htmlFor="c-doc" className={rotulo}>CNPJ ou CPF</label>
+            <label htmlFor="c-doc" className={rotulo}>CNPJ ou CPF (opcional)</label>
             <input id="c-doc" name="documento" placeholder="00.000.000/0001-00" className={`mt-2 ${campo}`} />
             <p className="mt-1.5 text-xs leading-relaxed text-cinza">
-              Sem documento não dá para emitir cobrança: o Asaas exige.
+              Necessário apenas se for emitir boleto automático pelo Asaas.
             </p>
+          </div>
+        </div>
+
+        {/* Bloco opcional para já cadastrar quanto este cliente paga por mês */}
+        <div className="rounded-2xl border border-fio bg-marinho-alto/45 p-5">
+          <p className="font-display text-sm font-bold text-branco">
+            Quanto este cliente paga por mês? <span className="font-normal text-cinza">(opcional — já soma nos seus ganhos mensais)</span>
+          </p>
+          <div className="mt-3.5 grid gap-4 md:grid-cols-3">
+            <div>
+              <label htmlFor="c-srv-mensal" className={rotulo}>Serviço contratado</label>
+              <input
+                id="c-srv-mensal"
+                name="servico_mensal"
+                list="servicos-cadastro-cliente"
+                placeholder="Ex.: Gestão de Tráfego Pago"
+                className={`mt-2 ${campo}`}
+              />
+              <datalist id="servicos-cadastro-cliente">
+                {SERVICOS_CONTRATO_RECORRENTE.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label htmlFor="c-fee-mensal" className={rotulo}>Valor mensal (R$)</label>
+              <input
+                id="c-fee-mensal"
+                name="fee_mensal"
+                inputMode="decimal"
+                placeholder="Ex.: 1.500"
+                className={`mt-2 ${campo}`}
+              />
+            </div>
+            <div>
+              <label htmlFor="c-dia-venc" className={rotulo}>Dia de vencimento</label>
+              <input
+                id="c-dia-venc"
+                name="dia_vencimento"
+                inputMode="numeric"
+                defaultValue="10"
+                className={`mt-2 ${campo}`}
+              />
+            </div>
           </div>
         </div>
 

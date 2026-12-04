@@ -17,12 +17,14 @@ import {
 } from '@/lib/cobranca/faturamento';
 import {
   esquemaCobrancaAvulsa,
+  esquemaRecebimentoDireto,
   esquemaBaixaManual,
   esquemaDespesa,
   esquemaPagarDespesa,
   esquemaId,
   validar,
 } from '@/lib/validacao/painel';
+import { clienteServico } from '@/lib/supabase/servico';
 import { hojeBR } from '@/lib/datas';
 import type { Resultado } from './acoes';
 
@@ -154,6 +156,95 @@ export async function criarCobranca(
 
     atualizarTelas();
     return { ok: r.ok, mensagem: r.mensagem };
+  } catch (e) {
+    return { ok: false, mensagem: (e as Error).message };
+  }
+}
+
+/**
+ * Registra cobrança ou recebimento direto no painel (PIX, transferência, projeto de site,
+ * tráfego avulso), sem exigir Asaas conectado nem CNPJ do cliente.
+ */
+export async function registrarRecebimentoDireto(
+  _anterior: Resultado | null,
+  fd: FormData,
+): Promise<Resultado> {
+  try {
+    await exigirFinanceiro();
+
+    const v = validar(esquemaRecebimentoDireto, fd);
+    if (!v.ok) return v;
+
+    const supabase = await clienteServidor();
+    const { data: faturaId, error } = await supabase.rpc('criar_cobranca_avulsa', {
+      p_conta_id: v.dados.conta_id,
+      p_valor: v.dados.valor,
+      p_vencimento: v.dados.vencimento,
+      p_descricao: v.dados.descricao,
+      p_parcelas: 1,
+    });
+
+    if (error || !faturaId) {
+      return { ok: false, mensagem: error?.message ?? 'Erro ao registrar lançamento.' };
+    }
+
+    if (v.dados.ja_recebido) {
+      const servico = clienteServico();
+      await servico
+        .from('fatura')
+        .update({
+          status: 'paga',
+          paga_em: v.dados.vencimento,
+          valor_liquido: v.dados.valor,
+          forma_pagamento: v.dados.forma_pagamento || 'PIX_DIRETO',
+        })
+        .eq('id', faturaId as string);
+    }
+
+    atualizarTelas();
+    return {
+      ok: true,
+      mensagem: v.dados.ja_recebido
+        ? 'Recebimento registrado direto no caixa do mês!'
+        : 'Cobrança registrada em "A receber" no painel.',
+    };
+  } catch (e) {
+    return { ok: false, mensagem: (e as Error).message };
+  }
+}
+
+/**
+ * Confirma em 1 clique que o cliente já pagou a mensalidade deste mês (PIX/direto).
+ */
+export async function receberMesDiretoContrato(
+  _anterior: Resultado | null,
+  fd: FormData,
+): Promise<Resultado> {
+  try {
+    await exigirFinanceiro();
+
+    const contratoId = String(fd.get('contrato_id') ?? '').trim();
+    if (!contratoId) return { ok: false, mensagem: 'Contrato não informado.' };
+
+    const hoje = hojeBR();
+    const competencia = `${hoje.slice(0, 7)}-01`;
+    const supabase = await clienteServidor();
+
+    const { data: faturaId, error } = await supabase.rpc('emitir_fatura', {
+      p_contrato_id: contratoId,
+      p_competencia: competencia,
+    });
+
+    if (error || !faturaId) {
+      return { ok: false, mensagem: error?.message ?? 'Não foi possível gerar a competência.' };
+    }
+
+    const r = await receberForaDoAsaas(faturaId as string, hoje);
+    atualizarTelas();
+    return {
+      ok: r.ok,
+      mensagem: r.ok ? 'Mensalidade deste mês confirmada como paga no caixa!' : r.mensagem,
+    };
   } catch (e) {
     return { ok: false, mensagem: (e as Error).message };
   }

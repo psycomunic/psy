@@ -1,7 +1,12 @@
 'use client';
 
 import { useActionState, useState } from 'react';
-import { faturarMes, cobrar, conferir } from '@/app/painel/acoes-cobranca';
+import {
+  faturarMes,
+  receberMesDiretoContrato,
+  cobrar,
+  conferir,
+} from '@/app/painel/acoes-cobranca';
 import type { Resultado } from '@/app/painel/acoes';
 
 /**
@@ -35,24 +40,43 @@ function Aviso({ r }: { r: Resultado | null }) {
 /** Emite a fatura do mês corrente e cria a cobrança, num clique. */
 export function BotaoFaturar({ contratoId, jaFaturado }: { contratoId: string; jaFaturado: boolean }) {
   const [estado, acao, pendente] = useActionState<Resultado | null, FormData>(faturarMes, null);
+  const [estadoPago, acaoPago, pendentePago] = useActionState<Resultado | null, FormData>(
+    receberMesDiretoContrato,
+    null,
+  );
 
   return (
-    <form action={acao}>
-      <input type="hidden" name="contrato_id" value={contratoId} />
-      <button
-        type="submit"
-        disabled={pendente}
-        className={
-          'inline-flex min-h-[24px] items-center rounded-full px-5 py-2.5 text-xs font-semibold transition-colors disabled:opacity-60 ' +
-          (jaFaturado
-            ? 'border border-fio text-neve hover:bg-white/5'
-            : 'bg-magenta text-branco hover:bg-magenta-forte')
-        }
-      >
-        {pendente ? 'Emitindo...' : jaFaturado ? 'Já faturado' : 'Faturar o mês'}
-      </button>
-      <Aviso r={estado} />
-    </form>
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <form action={acao}>
+          <input type="hidden" name="contrato_id" value={contratoId} />
+          <button
+            type="submit"
+            disabled={pendente || pendentePago}
+            className={
+              'inline-flex min-h-[24px] items-center rounded-full px-5 py-2.5 text-xs font-semibold transition-colors disabled:opacity-60 ' +
+              (jaFaturado
+                ? 'border border-fio text-neve hover:bg-white/5'
+                : 'bg-magenta text-branco hover:bg-magenta-forte')
+            }
+          >
+            {pendente ? 'Emitindo...' : jaFaturado ? 'Já faturado' : 'Faturar o mês'}
+          </button>
+        </form>
+
+        <form action={acaoPago}>
+          <input type="hidden" name="contrato_id" value={contratoId} />
+          <button
+            type="submit"
+            disabled={pendente || pendentePago}
+            className="inline-flex min-h-[24px] items-center gap-1.5 rounded-full border border-[#059669]/35 bg-[#059669]/10 px-4 py-2.5 text-xs font-semibold text-[#059669] transition-colors hover:bg-[#059669] hover:text-[#FFFFFF] disabled:opacity-60"
+          >
+            {pendentePago ? 'Confirmando...' : '✓ Marcar pago este mês (PIX/Direto)'}
+          </button>
+        </form>
+      </div>
+      <Aviso r={estadoPago ?? estado} />
+    </div>
   );
 }
 

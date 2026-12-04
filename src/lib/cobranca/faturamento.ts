@@ -144,6 +144,35 @@ export async function faturarContrato(
 
   if (error) return { ok: false, faturaId: null, link: null, mensagem: error.message };
 
+  const cred = await credencialAsaas();
+  if (!cred) {
+    return {
+      ok: true,
+      faturaId: faturaId as string,
+      link: null,
+      mensagem:
+        'Fatura do mês gerada no painel. Como o Asaas não está ativo, confirme o recebimento direto (PIX/transferência) quando o cliente pagar.',
+    };
+  }
+
+  const servico = clienteServico();
+  const { data: faturaCheck } = await servico
+    .from('fatura')
+    .select('conta:conta_id(documento)')
+    .eq('id', faturaId as string)
+    .maybeSingle();
+  const docConta = (faturaCheck?.conta as unknown as { documento: string | null } | null)?.documento;
+
+  if (!docConta) {
+    return {
+      ok: true,
+      faturaId: faturaId as string,
+      link: null,
+      mensagem:
+        'Fatura do mês gerada no painel (cliente sem CPF/CNPJ para Asaas). Use "Recebi por fora" quando o pagamento cair.',
+    };
+  }
+
   return cobrarFatura(faturaId as string);
 }
 
@@ -501,6 +530,35 @@ export async function criarCobrancaAvulsa(dados: {
   });
 
   if (error) return { ok: false, faturaId: null, link: null, mensagem: error.message };
+
+  const cred = await credencialAsaas();
+  if (!cred) {
+    return {
+      ok: true,
+      faturaId: faturaId as string,
+      link: null,
+      mensagem:
+        'Fatura do mês gerada no painel. Como o Asaas não está ativo, confirme o recebimento direto (PIX/transferência) quando o cliente pagar.',
+    };
+  }
+
+  const servico = clienteServico();
+  const { data: faturaCheck } = await servico
+    .from('fatura')
+    .select('conta:conta_id(documento)')
+    .eq('id', faturaId as string)
+    .maybeSingle();
+  const docConta = (faturaCheck?.conta as unknown as { documento: string | null } | null)?.documento;
+
+  if (!docConta) {
+    return {
+      ok: true,
+      faturaId: faturaId as string,
+      link: null,
+      mensagem:
+        'Fatura do mês gerada no painel (cliente sem CPF/CNPJ para Asaas). Use "Recebi por fora" quando o pagamento cair.',
+    };
+  }
 
   return cobrarFatura(faturaId as string);
 }

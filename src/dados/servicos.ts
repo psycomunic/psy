@@ -65,31 +65,41 @@ import 'server-only';
  */
 
 export type Servico =
-  | 'ecommerce'
-  | 'repaginacao'
+  | 'trafego'
+  | 'trafegoMeta'
+  | 'trafegoGoogle'
+  | 'siteMensal'
+  | 'manutencao'
+  | 'social'
+  | 'gmnSeo'
+  | 'automacaoCrm'
+  | 'marketplaces'
   | 'siteServicos'
   | 'institucional'
   | 'landing'
-  | 'trafego'
-  | 'marketplaces'
-  | 'social'
-  | 'manutencao';
+  | 'ecommerce'
+  | 'repaginacao';
 
 /**
- * A ordem manda na tela: é nela que os slides saem e que o formulário
- * lista. Primeiro o que se constrói, depois o que roda todo mês, e os
- * opcionais por último, que é a ordem em que a conversa acontece.
+ * A ordem manda na tela: primeiro os serviços recorrentes mais vendidos
+ * (tráfego pago, site mensal, manutenção, social, SEO local) e em seguida
+ * os projetos de entrega única (sites, landing pages e lojas).
  */
 export const SERVICOS: Servico[] = [
-  'ecommerce',
-  'repaginacao',
+  'trafego',
+  'trafegoMeta',
+  'trafegoGoogle',
+  'siteMensal',
+  'manutencao',
+  'social',
+  'gmnSeo',
+  'automacaoCrm',
+  'marketplaces',
   'siteServicos',
   'institucional',
   'landing',
-  'trafego',
-  'marketplaces',
-  'social',
-  'manutencao',
+  'ecommerce',
+  'repaginacao',
 ];
 
 export type FichaServico = {
@@ -377,10 +387,10 @@ export const fichasDeServico: Record<Servico, FichaServico> = {
 
   manutencao: {
     id: 'manutencao',
-    nome: 'Sustentação do site',
-    papel: 'complemento',
+    nome: 'Sustentação e hospedagem do site',
+    papel: 'principal',
     cobranca: 'mensal',
-    paraQuem: 'Quem colocou um site no ar e não quer que ele envelheça sozinho',
+    paraQuem: 'Quem colocou um site no ar e quer suporte, segurança e atualizações todo mês',
     promessa:
       'Site publicado não é site pronto. Preço muda, serviço entra, plataforma atualiza e formulário para de entregar sem avisar ninguém. Este é o acordo de quem fica olhando para isso depois da entrega.',
     entregas: [
@@ -391,29 +401,135 @@ export const fichasDeServico: Record<Servico, FichaServico> = {
       'Correção dos defeitos que aparecerem no que foi entregue',
     ],
     naoInclui: [
-      'Página ou funcionalidade nova, que é projeto e é orçada à parte',
-      'Hospedagem, domínio e licença de extensão',
-      'Redesenho do site',
+      'Página ou funcionalidade nova completa, que é projeto à parte',
+      'Redesenho completo do site',
       'Recuperação de site invadido por acesso que não passou pela Psy Comunic',
+    ],
+  },
+
+  siteMensal: {
+    id: 'siteMensal',
+    nome: 'Site por assinatura (criação + evolução mensal)',
+    papel: 'principal',
+    cobranca: 'mensal',
+    paraQuem:
+      'Quem precisa de um site profissional rápido no ar pagando por mês, já com suporte, ajustes e acompanhamento inclusos',
+    promessa:
+      'Seu site ou página de vendas desenhado, colocado no ar e mantido sempre atualizado por uma mensalidade previsível, sem precisar desembolsar o valor de uma obra inteira na largada.',
+    implantacao: [
+      'Estruturação completa do site ou página de alta conversão voltada para gerar contatos no WhatsApp ou formulário',
+      'Design responsivo pensado primeiro para celular, com carregamento rápido',
+      'Configuração de domínio, SSL, botões de WhatsApp rastreados e Pixel/Tags instalados',
+    ],
+    entregas: [
+      'Hospedagem gerenciada, monitoramento de estabilidade e renovação de segurança SSL',
+      'Atualizações mensais de textos, fotos, ofertas, banners ou novos itens de serviço',
+      'Revisão contínua de velocidade e funcionamento dos botões e formulários de conversão',
+      'Suporte direto no WhatsApp com a equipe técnica',
+    ],
+    naoInclui: [
+      'Taxa anual de registro do domínio no Registro.br, que fica em nome do cliente',
+      'Verba e gestão de anúncios pagos (contratada junto ou à parte)',
+      'Sistemas complexos sob medida ou área logada de membros',
+    ],
+  },
+
+  trafegoMeta: {
+    id: 'trafegoMeta',
+    nome: 'Gestão de tráfego Meta Ads (Instagram, Facebook e WhatsApp)',
+    papel: 'principal',
+    cobranca: 'mensal',
+    paraQuem:
+      'Negócios locais, clínicas, lojas e prestadores de serviço que querem conversas qualificadas chegando todo dia no WhatsApp ou Direct',
+    promessa:
+      'Campanhas estruturadas no Instagram e Facebook para transformar atenção em conversa comercial no WhatsApp, com controle diário de custo por mensagem e otimização contínua de público e criativos.',
+    implantacao: [
+      'Organização de Business Manager, conta de anúncios, Instagram comercial e WhatsApp Business',
+      'Configuração de rastreamento de conversas iniciadas, cliques e eventos de conversão',
+      'Mapeamento de raio geográfico, perfil de comprador e ofertas principais',
+    ],
+    entregas: [
+      'Criação, teste e otimização semanal das campanhas de mensagens, alcance qualificado e remarketing',
+      'Monitoramento de saldo pré-pago ou faturamento da conta para os anúncios não travarem',
+      'Orientação prática de criativos (roteiros e ganchos que reduzem o custo por conversa)',
+      'Relatório claro com investimento, conversas geradas e custo por resultado',
+    ],
+    naoInclui: [
+      'A verba paga diretamente à Meta para exibição dos anúncios',
+      'Atendimento comercial no WhatsApp (feito pela equipe do cliente)',
+      'Captação presencial de foto e vídeo',
+    ],
+  },
+
+  trafegoGoogle: {
+    id: 'trafegoGoogle',
+    nome: 'Gestão de tráfego Google Ads (Rede de Pesquisa e Local)',
+    papel: 'principal',
+    cobranca: 'mensal',
+    paraQuem:
+      'Quem vende um serviço ou produto que o cliente já está pesquisando agora no Google com intenção imediata de compra',
+    promessa:
+      'Sua empresa aparecendo no topo do Google exatamente quando alguém pesquisa pelo que você resolve na sua região, filtrando cliques curiosos com palavras negativas e medindo cada contato gerado.',
+    implantacao: [
+      'Estruturação da conta Google Ads, conversões de clique no WhatsApp/formulário e vínculo com Google Analytics',
+      'Pesquisa de palavras-chave de fundo de funil e blindagem inicial de palavras negativas',
+    ],
+    entregas: [
+      'Otimização contínua de lances, termos pesquisados, índice de qualidade e extensões de anúncio',
+      'Refino semanal de palavras negativas para proteger a verba do cliente',
+      'Relatório transparente de cliques, buscas acionadas, conversões e custo por contato',
+    ],
+    naoInclui: [
+      'A verba de anúncios paga diretamente ao Google',
+      'Criação de landing page (pode ser combinada junto na proposta)',
+    ],
+  },
+
+  gmnSeo: {
+    id: 'gmnSeo',
+    nome: 'Google Meu Negócio e SEO Local',
+    papel: 'principal',
+    cobranca: 'mensal',
+    paraQuem: 'Empresas com atendimento local ou regional que querem dominar o mapa e as buscas orgânicas da cidade',
+    promessa:
+      'Ficha empresarial otimizada, ativa e bem posicionada no Google Maps e na busca local para gerar ligações, rotas e mensagens orgânicas todos os meses.',
+    entregas: [
+      'Otimização completa de categorias, serviços, descrição estratégica, área de cobertura e atributos',
+      'Publicação recorrente de atualizações, ofertas e fotos geolocalizadas no perfil',
+      'Estratégia para aumento e resposta profissional de avaliações de clientes',
+      'Acompanhamento mensal de visualizações, cliques para rota, ligações e site',
+    ],
+    naoInclui: [
+      'Verba de anúncios patrocinados',
+      'Produção presencial de fotos',
+    ],
+  },
+
+  automacaoCrm: {
+    id: 'automacaoCrm',
+    nome: 'Automação de WhatsApp e organização de CRM',
+    papel: 'complemento',
+    cobranca: 'mensal',
+    paraQuem: 'Quem já recebe leads de tráfego e não quer perder venda por demora no primeiro atendimento ou falta de follow-up',
+    promessa:
+      'Triagem imediata, distribuição organizada para vendedores e acompanhamento de funil para transformar mais conversas geradas pelos anúncios em vendas fechadas.',
+    entregas: [
+      'Fluxo de boas-vindas, qualificação inicial e direcionamento rápido para o atendente certo',
+      'Estruturação das etapas do funil comercial e motivos de perda',
+      'Ajustes mensais de mensagens automáticas e regras de distribuição',
+    ],
+    naoInclui: [
+      'Mensalidade da plataforma externa de chatbot/CRM escolhida pelo cliente',
+      'Operação humana de vendas',
     ],
   },
 };
 
-/**
- * As condições que valem para a proposta, escolhidas pelo que ela tem
- * dentro.
- *
- * Era uma lista fixa, e ela falava de conta de anúncio e de verba de
- * mídia. Numa proposta só de site, isso é condição do serviço de
- * outra pessoa: quem lê não tem conta de anúncio nenhuma para ficar em
- * nome da empresa dele, e a proposta parece o que de fato era, um
- * modelo reaproveitado.
- */
 export function condicoesDoAvulso(ids: Servico[]): string[] {
   const fichas = ids.map((i) => fichasDeServico[i]).filter(Boolean);
   const temProjeto = fichas.some((f) => f.cobranca === 'projeto');
   const temMensal = fichas.some((f) => f.cobranca === 'mensal');
-  const temTrafego = ids.includes('trafego');
+  const temTrafego = ids.some((id) => id === 'trafego' || id === 'trafegoMeta' || id === 'trafegoGoogle');
 
   const lista = ['Tudo o que for criado é seu: código, contas, acessos e domínio ficam em nome da sua empresa'];
 

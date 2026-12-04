@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import {
   listarContas,
+  listarContratos,
   listarLeads,
   listarEquipe,
   listarAuditoria,
@@ -28,6 +29,7 @@ import {
 import { Kanban } from '../Kanban';
 import { FormLead } from '../FormLead';
 import { BotaoExcluirCliente } from '../FormFichaCliente';
+import { BotaoMensalidadeRapida } from '../FormContrato';
 import { previsaoPonderada, leadParado } from '@/lib/dominio/metricas.ts';
 
 /* ================================================================== */
@@ -358,17 +360,27 @@ export async function Crm({ papel, abrir }: { papel: Papel; abrir?: string }) {
 /* ================================================================== */
 
 export async function Contas({ papel }: { papel: Papel }) {
-  const [{ dados: contas, procedencia }, operacaoPorConta, saldosMidia] = await Promise.all([
-    listarContas(),
-    resumoOperacionalPorConta(),
-    consultarSaldosMidia({
-      notificarNoPainel: false,
-      notificarNoWhatsapp: false,
-      notificarNoEmail: false,
-    }),
-  ]);
+  const podeVerFinanceiro = papel === 'administrador' || papel === 'financeiro';
+  const [{ dados: contas, procedencia }, { dados: contratos }, operacaoPorConta, saldosMidia] =
+    await Promise.all([
+      listarContas(),
+      podeVerFinanceiro
+        ? listarContratos()
+        : Promise.resolve({ dados: [], procedencia: 'banco' as const }),
+      resumoOperacionalPorConta(),
+      consultarSaldosMidia({
+        notificarNoPainel: false,
+        notificarNoWhatsapp: false,
+        notificarNoEmail: false,
+      }),
+    ]);
   const podeEscrever = papel === 'administrador' && procedencia === 'banco';
+  const podeEditarFinanceiro = podeVerFinanceiro && procedencia === 'banco';
   const saldoPorConta = new Map(saldosMidia.map((s) => [s.contaId, s]));
+  const contratoPorConta = new Map(
+    contratos.filter((c) => !c.futuro && !c.fim).map((c) => [c.contaId, c]),
+  );
+  const feeTotalMensal = [...contratoPorConta.values()].reduce((s, c) => s + c.feeMensal, 0);
 
   const verbaTotalMes = contas.reduce((s, c) => s + c.investimento, 0);
   const tarefasAbertasTotal = Object.values(operacaoPorConta).reduce(
@@ -410,9 +422,17 @@ export async function Contas({ papel }: { papel: Papel }) {
           apoio="Soma da mídia paga sincronizada no mês corrente"
         />
         <Kpi
-          rotulo="Em execução na equipe"
-          valor={`${tarefasAbertasTotal} tar. · ${projetosAtivosTotal} proj.`}
-          apoio="Tarefas abertas e entregas ativas nas contas"
+          rotulo={podeVerFinanceiro ? 'Ganhos mensais na carteira' : 'Em execução na equipe'}
+          valor={
+            podeVerFinanceiro
+              ? dinheiro(feeTotalMensal)
+              : `${tarefasAbertasTotal} tar. · ${projetosAtivosTotal} proj.`
+          }
+          apoio={
+            podeVerFinanceiro
+              ? `${contratoPorConta.size} de ${contas.length} clientes com mensalidade ativa`
+              : 'Tarefas abertas e entregas ativas nas contas'
+          }
         />
       </div>
 
@@ -434,6 +454,7 @@ export async function Contas({ papel }: { papel: Papel }) {
           <thead>
             <tr>
               <th scope="col" className={th}>Cliente</th>
+              {podeVerFinanceiro ? <th scope="col" className={th}>Mensalidade & Serviço</th> : null}
               <th scope="col" className={th}>Saúde</th>
               <th scope="col" className={th}>Saldo Meta</th>
               <th scope="col" className={th}>Resultado no mês</th>
@@ -486,6 +507,43 @@ export async function Contas({ papel }: { papel: Papel }) {
                           .join(' · ')}
                       </span>
                     </th>
+                    {podeVerFinanceiro ? (
+                      <td className={`${td} min-w-[11.5rem]`}>
+                        {(() => {
+                          const ct = contratoPorConta.get(c.id);
+                          if (ct) {
+                            return (
+                              <div className="space-y-1">
+                                <div className="flex items-baseline gap-2">
+                                  <span className="tabular font-semibold text-branco">
+                                    {dinheiro(ct.feeMensal)}
+                                  </span>
+                                  <span className="text-[0.68rem] text-cinza">dia {ct.diaVencimento}</span>
+                                </div>
+                                <span className="block max-w-[14rem] truncate text-xs text-cinza">
+                                  {ct.plano}
+                                </span>
+                                {podeEditarFinanceiro ? (
+                                  <BotaoMensalidadeRapida
+                                    contaId={c.id}
+                                    nomeCliente={c.nome}
+                                    servicoAtual={ct.plano}
+                                    feeAtual={ct.feeMensal}
+                                    diaAtual={ct.diaVencimento}
+                                    rotuloBotao="Editar"
+                                  />
+                                ) : null}
+                              </div>
+                            );
+                          }
+                          return podeEditarFinanceiro ? (
+                            <BotaoMensalidadeRapida contaId={c.id} nomeCliente={c.nome} />
+                          ) : (
+                            <span className="text-xs text-cinza">—</span>
+                          );
+                        })()}
+                      </td>
+                    ) : null}
                     <td className={td}><SeloSituacao situacao={c.situacao} /></td>
                     <td className={`${td} tabular whitespace-nowrap`}>
                       {saldo ? (

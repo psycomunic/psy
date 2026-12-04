@@ -3,6 +3,7 @@
 import { useActionState, useState } from 'react';
 import {
   criarCobranca,
+  registrarRecebimentoDireto,
   cancelar,
   baixarManual,
   faturarTudo,
@@ -12,6 +13,7 @@ import {
   apagarDespesa,
 } from '@/app/painel/acoes-cobranca';
 import type { Resultado } from '@/app/painel/acoes';
+import { SERVICOS_AVULSOS } from '@/lib/dados/tipos';
 
 /**
  * Os formulários do financeiro.
@@ -115,40 +117,52 @@ export function AcoesDoMes() {
  *   cliente. Ver a nota em `FormContrato`: seletor ali só cria a chance
  *   de cobrar quem não era.
  */
+function hojeIso() {
+  const agora = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  return agora.toISOString().slice(0, 10);
+}
+
 export function FormCobrancaAvulsa({
   lojas = [],
   contaFixa,
-  rotuloBotao = 'Nova cobrança',
+  rotuloBotao = 'Novo recebimento / cobrança',
 }: {
   lojas?: { id: string; nome: string; temDocumento: boolean }[];
   contaFixa?: { id: string; nome: string };
   rotuloBotao?: string;
 }) {
-  const [estado, acao, pendente] = useActionState<Resultado | null, FormData>(
+  const [estadoAsaas, acaoAsaas, pendenteAsaas] = useActionState<Resultado | null, FormData>(
     criarCobranca,
     null,
   );
+  const [estadoDireto, acaoDireto, pendenteDireto] = useActionState<Resultado | null, FormData>(
+    registrarRecebimentoDireto,
+    null,
+  );
   const [aberto, setAberto] = useState(false);
+  const [modo, setModo] = useState<'direto' | 'asaas'>('direto');
   const [parcelas, setParcelas] = useState('1');
   const [valor, setValor] = useState('');
 
-  useFechaAoDarCerto(estado, () => setAberto(false));
+  const estado = modo === 'direto' ? estadoDireto : estadoAsaas;
+  const pendente = modo === 'direto' ? pendenteDireto : pendenteAsaas;
+
+  useFechaAoDarCerto(estadoDireto, () => setAberto(false));
+  useFechaAoDarCerto(estadoAsaas, () => setAberto(false));
 
   if (!aberto) {
+    const ultimoOk = estadoDireto?.ok ? estadoDireto : estadoAsaas?.ok ? estadoAsaas : null;
     return (
       <div className="space-y-3">
         <button type="button" onClick={() => setAberto(true)} className={principal}>
           <span aria-hidden className="text-sm leading-none">+</span>
           {rotuloBotao}
         </button>
-        {estado?.ok ? <Aviso r={estado} /> : null}
+        {ultimoOk ? <Aviso r={ultimoOk} /> : null}
       </div>
     );
   }
 
-  /* A conta da parcela feita aqui, e não deixada para o cliente
-     descobrir no boleto. "10x" num valor que não divide redondo vira
-     pergunta no WhatsApp. */
   const n = Math.max(1, Math.trunc(Number(parcelas) || 1));
   const bruto = Number(valor.replace(/\./g, '').replace(',', '.'));
   const porParcela =
@@ -157,13 +171,39 @@ export function FormCobrancaAvulsa({
       : null;
 
   return (
-    <form action={acao} className="cartao space-y-5 p-6">
-      <div>
-        <h3 className="font-display text-lg font-bold tracking-[-0.02em]">Nova cobrança</h3>
-        <p className="mt-1.5 max-w-[68ch] text-sm leading-relaxed text-cinza">
-          Para o que não é o fee do mês: setup, projeto, criativo extra, reembolso de mídia.
-          Sai no Asaas na hora, e o cliente escolhe entre PIX, boleto e cartão.
-        </p>
+    <form action={modo === 'direto' ? acaoDireto : acaoAsaas} className="cartao space-y-5 p-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h3 className="font-display text-lg font-bold tracking-[-0.02em]">
+            Registrar serviço, projeto ou cobrança
+          </h3>
+          <p className="mt-1 max-w-[64ch] text-sm leading-relaxed text-cinza">
+            Lance recebimentos por PIX/transferência (criação de site, tráfego pago, landing page, criativos) ou emita cobrança pelo Asaas.
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-full border border-fio bg-marinho-alto/60 p-1">
+          <button
+            type="button"
+            onClick={() => setModo('direto')}
+            className={
+              'rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ' +
+              (modo === 'direto' ? 'botao-3d-azul' : 'text-cinza hover:text-branco')
+            }
+          >
+            PIX / Direto no painel
+          </button>
+          <button
+            type="button"
+            onClick={() => setModo('asaas')}
+            className={
+              'rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ' +
+              (modo === 'asaas' ? 'botao-3d-azul' : 'text-cinza hover:text-branco')
+            }
+          >
+            Emitir via Asaas
+          </button>
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -178,38 +218,47 @@ export function FormCobrancaAvulsa({
             </>
           ) : (
             <select id="cb-loja" name="conta_id" required className={`mt-2 ${campo}`}>
-              <option value="">Escolha</option>
+              <option value="">Escolha o cliente</option>
               {lojas.map((l) => (
-                <option key={l.id} value={l.id} disabled={!l.temDocumento}>
+                <option
+                  key={l.id}
+                  value={l.id}
+                  disabled={modo === 'asaas' && !l.temDocumento}
+                >
                   {l.nome}
-                  {l.temDocumento ? '' : ' (sem CNPJ)'}
+                  {modo === 'asaas' && !l.temDocumento ? ' (sem CPF/CNPJ para Asaas)' : ''}
                 </option>
               ))}
             </select>
           )}
           <p className="mt-1.5 text-xs leading-relaxed text-cinza">
-            Cliente sem CNPJ ou CPF fica travado: o Asaas exige documento para emitir.
+            {modo === 'direto'
+              ? 'Funciona para qualquer cliente, mesmo sem CNPJ cadastrado.'
+              : 'Para emitir boleto/PIX automático no Asaas, o cliente precisa ter CPF ou CNPJ.'}
           </p>
         </div>
 
         <div>
-          <label htmlFor="cb-desc" className={rotuloCss}>O que está cobrando *</label>
+          <label htmlFor="cb-desc" className={rotuloCss}>Qual serviço / descrição *</label>
           <input
             id="cb-desc"
             name="descricao"
             required
-            placeholder="Setup da loja"
+            list="servicos-cobranca-lista"
+            placeholder="Ex.: Criação de site institucional, Tráfego pago..."
             className={`mt-2 ${campo}`}
           />
-          <p className="mt-1.5 text-xs leading-relaxed text-cinza">
-            É o texto que o cliente lê no e-mail e no boleto.
-          </p>
+          <datalist id="servicos-cobranca-lista">
+            {SERVICOS_AVULSOS.map((s) => (
+              <option key={s} value={s} />
+            ))}
+          </datalist>
         </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
         <div>
-          <label htmlFor="cb-valor" className={rotuloCss}>Valor total *</label>
+          <label htmlFor="cb-valor" className={rotuloCss}>Valor (R$) *</label>
           <input
             id="cb-valor"
             name="valor"
@@ -217,28 +266,51 @@ export function FormCobrancaAvulsa({
             inputMode="decimal"
             value={valor}
             onChange={(e) => setValor(e.target.value)}
-            placeholder="1.500"
+            placeholder="Ex.: 1.500"
             className={`mt-2 ${campo}`}
           />
         </div>
         <div>
-          <label htmlFor="cb-venc" className={rotuloCss}>Vencimento *</label>
-          <input id="cb-venc" name="vencimento" type="date" required className={`mt-2 ${campo}`} />
-        </div>
-        <div>
-          <label htmlFor="cb-parc" className={rotuloCss}>Parcelas</label>
+          <label htmlFor="cb-venc" className={rotuloCss}>
+            {modo === 'direto' ? 'Data do pagamento / vencimento *' : 'Vencimento *'}
+          </label>
           <input
-            id="cb-parc"
-            name="parcelas"
-            inputMode="numeric"
-            value={parcelas}
-            onChange={(e) => setParcelas(e.target.value)}
+            id="cb-venc"
+            name="vencimento"
+            type="date"
+            required
+            defaultValue={hojeIso()}
             className={`mt-2 ${campo}`}
           />
-          <p className="mt-1.5 text-xs leading-relaxed text-cinza">
-            {porParcela ? `${n}x de ${porParcela}` : 'Uma parcela é o normal.'}
-          </p>
         </div>
+        {modo === 'asaas' ? (
+          <div>
+            <label htmlFor="cb-parc" className={rotuloCss}>Parcelas</label>
+            <input
+              id="cb-parc"
+              name="parcelas"
+              inputMode="numeric"
+              value={parcelas}
+              onChange={(e) => setParcelas(e.target.value)}
+              className={`mt-2 ${campo}`}
+            />
+            <p className="mt-1.5 text-xs leading-relaxed text-cinza">
+              {porParcela ? `${n}x de ${porParcela}` : 'Uma parcela é o normal.'}
+            </p>
+          </div>
+        ) : (
+          <div className="flex items-end">
+            <label className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-fio bg-marinho-alto/50 px-4 py-3 text-xs font-semibold text-neve">
+              <input
+                type="checkbox"
+                name="ja_recebido"
+                defaultChecked
+                className="h-4 w-4 accent-[var(--p-azul-vivo,#1D4ED8)]"
+              />
+              Já recebi (entrar no caixa agora)
+            </label>
+          </div>
+        )}
       </div>
 
       <Aviso r={estado} grande />
@@ -249,7 +321,11 @@ export function FormCobrancaAvulsa({
           disabled={pendente}
           className="rounded-full bg-magenta px-7 py-3 text-sm font-semibold text-branco transition-colors hover:bg-magenta-forte disabled:opacity-60"
         >
-          {pendente ? 'Emitindo...' : 'Emitir cobrança'}
+          {pendente
+            ? 'Salvando...'
+            : modo === 'direto'
+              ? 'Salvar lançamento financeiro'
+              : 'Emitir cobrança no Asaas'}
         </button>
         <button
           type="button"

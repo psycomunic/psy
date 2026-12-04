@@ -20,7 +20,7 @@ import {
 } from '@/lib/dados/consultas';
 import { consultarSaldosMidia } from '@/lib/ingestao/saldos';
 import { AvisoProcedencia, Secao, Kpi, Tabela, th, td } from '../base';
-import { FormContrato, AcoesContrato } from '../FormContrato';
+import { FormContrato, AcoesContrato, BotaoMensalidadeRapida } from '../FormContrato';
 import { FormCobrancaAvulsa } from '../FormFinanceiro';
 import { FormInteracao } from '../FormInteracao';
 import { FormImportar } from '../FormImportar';
@@ -1670,7 +1670,17 @@ async function AbaContrato({
               </dl>
 
               {podeEscrever ? (
-                <div className="border-t border-fio pt-4">
+                <div className="space-y-3 border-t border-fio pt-4">
+                  {!c.fim ? (
+                    <BotaoMensalidadeRapida
+                      contaId={contaId}
+                      nomeCliente={nomeDaConta}
+                      servicoAtual={c.plano}
+                      feeAtual={c.feeMensal}
+                      diaAtual={c.diaVencimento}
+                      rotuloBotao="Editar serviços / confirmar pagamento do mês"
+                    />
+                  ) : null}
                   <AcoesContrato
                     contratoId={c.id}
                     feeAtual={c.feeMensal}

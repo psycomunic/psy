@@ -79,7 +79,18 @@ export async function criarConta(
 
     const v = validar(esquemaConta, fd);
     if (!v.ok) return v;
-    const { nome, tipo, perfil_metrica, segmento, plataforma, site, documento } = v.dados;
+    const {
+      nome,
+      tipo,
+      perfil_metrica,
+      segmento,
+      plataforma,
+      site,
+      documento,
+      servico_mensal,
+      fee_mensal,
+      dia_vencimento,
+    } = v.dados;
 
     const s = clienteServico();
 
@@ -112,12 +123,37 @@ export async function criarConta(
 
     if (error || !data) return { ok: false, mensagem: error?.message ?? 'Erro ao cadastrar.' };
 
+    if (fee_mensal && fee_mensal > 0) {
+      const servicoPadrao =
+        servico_mensal ||
+        (tipo === 'trafego'
+          ? 'Gestão de Tráfego Pago'
+          : tipo === 'outro'
+            ? 'Site por Assinatura (Mensal)'
+            : 'Gestão de E-commerce Completa');
+
+      await s.from('contrato').insert({
+        conta_id: data.id,
+        plano: servicoPadrao,
+        fee_mensal,
+        inicio: `${hojeBR().slice(0, 7)}-01`,
+        dia_vencimento: dia_vencimento ?? 10,
+      });
+    }
+
     await registrar(sessao.id, 'criou', 'conta', data.id);
     revalidatePath('/painel/contas');
     revalidatePath('/painel/metricas');
     revalidatePath('/painel/visao');
+    revalidatePath('/painel/financeiro');
 
-    return { ok: true, mensagem: `Cliente "${data.nome}" cadastrado.` };
+    return {
+      ok: true,
+      mensagem:
+        fee_mensal && fee_mensal > 0
+          ? `Cliente "${data.nome}" cadastrado já com mensalidade ativa.`
+          : `Cliente "${data.nome}" cadastrado.`,
+    };
   } catch (e) {
     return { ok: false, mensagem: (e as Error).message };
   }

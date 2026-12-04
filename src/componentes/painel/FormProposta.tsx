@@ -119,11 +119,8 @@ export function FormProposta({
     a corrigir a tela toda vez.
   */
   const [modo, setModo] = useState<'plano' | 'servicos'>(() => {
-    const menorPacote = Math.min(
-      ...planos.map((p) => Number(p.fee.replace(/\D/g, '')) || Infinity),
-    );
     if (editando) return editando.servicos.length > 0 ? 'servicos' : 'plano';
-    return lead?.fee && lead.fee < menorPacote ? 'servicos' : 'plano';
+    return 'servicos';
   });
 
   const [escolhidos, setEscolhidos] = useState<Record<string, boolean>>(() =>
@@ -212,14 +209,14 @@ export function FormProposta({
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {[
             {
-              k: 'plano' as const,
-              t: 'Pacote de e-commerce',
-              d: 'Saturno, Falcon ou Apollo. Para loja virtual, com as quatro frentes.',
+              k: 'servicos' as const,
+              t: 'Serviços personalizados (mensal ou projeto)',
+              d: 'Tráfego pago (Meta/Google), site por assinatura mensal, criação de site/LP, social media, manutenção ou combinação sob medida.',
             },
             {
-              k: 'servicos' as const,
-              t: 'Serviço avulso',
-              d: 'Gestão de tráfego, com criação de conteúdo por cima se o cliente precisar. Serve para qualquer nicho. Valor desta proposta.',
+              k: 'plano' as const,
+              t: 'Pacote completo de e-commerce',
+              d: 'Saturno, Falcon ou Apollo. Apenas para loja virtual completa com as quatro frentes.',
             },
           ].map((m) => (
             <label

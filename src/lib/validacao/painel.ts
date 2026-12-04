@@ -66,6 +66,19 @@ export const esquemaConta = z.object({
     .nullable()
     .refine((v) => v === null || /^https?:\/\/.+\..+/.test(v), 'Site inválido.'),
   documento: textoOpcional,
+  servico_mensal: textoOpcional.optional().transform((s) => s ?? null),
+  fee_mensal: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (!v || v === '' ? null : paraNumero(v)))
+    .refine((n) => n === null || (Number.isFinite(n) && n > 0), 'O valor mensal precisa ser maior que zero.'),
+  dia_vencimento: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (!v || v === '' ? 10 : Math.trunc(paraNumero(v))))
+    .refine((n) => Number.isFinite(n) && n >= 1 && n <= 28, 'O dia do vencimento vai de 1 a 28.'),
 });
 
 export const esquemaPerfilMetricaConta = z.object({
@@ -559,13 +572,13 @@ export const esquemaEditarLead = esquemaNovoLead.extend({
  * erro — melhor barrar aqui, onde dá para explicar.
  */
 export const esquemaContrato = z.object({
-  conta_id: z.uuid('Escolha a loja.'),
-  plano: textoObrigatorio(2, 'Diga o nome do plano.'),
+  conta_id: z.uuid('Escolha o cliente.'),
+  plano: textoObrigatorio(2, 'Informe o serviço contratado.'),
   fee_mensal: z
     .string()
     .trim()
     .transform(paraNumero)
-    .refine((n) => Number.isFinite(n) && n > 0, 'O fee mensal precisa ser maior que zero.'),
+    .refine((n) => Number.isFinite(n) && n > 0, 'O valor mensal precisa ser maior que zero.'),
   inicio: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe a data de início.'),
   /* Até 28: 29, 30 e 31 não existem em todo mês, e a assinatura do Asaas
      empurraria a cobrança de fevereiro para março. */
@@ -584,6 +597,42 @@ export const esquemaContrato = z.object({
     .nullable(),
   reajuste: textoOpcional,
   observacoes: textoOpcional,
+});
+
+export const esquemaMensalidadeRapida = z.object({
+  conta_id: z.uuid('Cliente inválido.'),
+  plano: textoObrigatorio(2, 'Informe o serviço prestado.'),
+  fee_mensal: z
+    .string()
+    .trim()
+    .transform(paraNumero)
+    .refine((n) => Number.isFinite(n) && n > 0, 'O valor mensal precisa ser maior que zero.'),
+  dia_vencimento: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (!v || v === '' ? 10 : Math.trunc(paraNumero(v))))
+    .refine((n) => Number.isFinite(n) && n >= 1 && n <= 28, 'O dia do vencimento vai de 1 a 28.'),
+  ja_pago_mes: z
+    .string()
+    .optional()
+    .transform((v) => v === 'on' || v === 'sim' || v === 'true'),
+});
+
+export const esquemaRecebimentoDireto = z.object({
+  conta_id: z.uuid('Escolha o cliente.'),
+  descricao: textoObrigatorio(2, 'Informe qual serviço está sendo cobrado/recebido.'),
+  valor: z
+    .string()
+    .trim()
+    .transform(paraNumero)
+    .refine((n) => Number.isFinite(n) && n > 0, 'O valor precisa ser maior que zero.'),
+  vencimento: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe a data.'),
+  ja_recebido: z
+    .string()
+    .optional()
+    .transform((v) => v === 'on' || v === 'sim' || v === 'true'),
+  forma_pagamento: textoOpcional.optional().transform((v) => v ?? 'PIX_DIRETO'),
 });
 
 /**

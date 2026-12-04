@@ -4,11 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { sessaoAtual, clienteServidor } from '@/lib/supabase/servidor';
 import {
   esquemaContrato,
+  esquemaMensalidadeRapida,
   esquemaReajuste,
   esquemaEncerrar,
   validar,
 } from '@/lib/validacao/painel';
-import { somarDias } from '@/lib/datas';
+import { hojeBR, somarDias } from '@/lib/datas';
+import { clienteServico } from '@/lib/supabase/servico';
 import type { Resultado } from './acoes';
 
 /**
@@ -226,6 +228,123 @@ export async function encerrarContrato(
     return {
       ok: true,
       mensagem: `Contrato encerrado em ${fim}. As faturas já emitidas continuam no histórico.`,
+    };
+  } catch (e) {
+    return { ok: false, mensagem: (e as Error).message };
+  }
+}
+
+/**
+ * Atalho rápido para cadastrar ou atualizar o serviço e a mensalidade de um cliente
+ * direto da Carteira, da Visão Geral ou do Financeiro (com opção de já marcar o mês atual como pago).
+ */
+export async function salvarMensalidadeRapida(
+  _anterior: Resultado | null,
+  fd: FormData,
+): Promise<Resultado> {
+  try {
+    await exigirFinanceiro();
+
+    const v = validar(esquemaMensalidadeRapida, fd);
+    if (!v.ok) return v;
+    const { conta_id, plano, fee_mensal, dia_vencimento, ja_pago_mes } = v.dados;
+
+    const supabase = await clienteServidor();
+    const hoje = hojeBR();
+    const competencia = `${hoje.slice(0, 7)}-01`;
+
+    const { data: aberto } = await supabase
+      .from('contrato')
+      .select('id, plano, fee_mensal, inicio')
+      .eq('conta_id', conta_id)
+      .is('fim', null)
+      .maybeSingle();
+
+    let contratoId: string;
+
+    if (!aberto) {
+      const { data: novo, error } = await supabase
+        .from('contrato')
+        .insert({
+          conta_id,
+          plano,
+          fee_mensal,
+          inicio: competencia,
+          dia_vencimento,
+        })
+        .select('id')
+        .single();
+
+      if (error || !novo) return { ok: false, mensagem: error?.message ?? 'Erro ao salvar contrato.' };
+      contratoId = novo.id as string;
+    } else {
+      contratoId = aberto.id as string;
+      const { count } = await supabase
+        .from('fatura')
+        .select('id', { count: 'exact', head: true })
+        .eq('contrato_id', contratoId);
+
+      if ((count ?? 0) === 0 || Number(aberto.fee_mensal) === fee_mensal) {
+        const { error } = await supabase
+          .from('contrato')
+          .update({ plano, fee_mensal, dia_vencimento })
+          .eq('id', contratoId);
+        if (error) return { ok: false, mensagem: error.message };
+      } else {
+        /* Se já houve fatura com valor diferente e começou antes de hoje, fazemos a transição limpa. */
+        if ((aberto.inicio as string) < hoje) {
+          await supabase.from('contrato').update({ fim: somarDias(hoje, -1) }).eq('id', contratoId);
+          const { data: novo, error } = await supabase
+            .from('contrato')
+            .insert({
+              conta_id,
+              plano,
+              fee_mensal,
+              inicio: hoje,
+              dia_vencimento,
+              observacoes: `Atualizado de R$ ${aberto.fee_mensal} para R$ ${fee_mensal}.`,
+            })
+            .select('id')
+            .single();
+          if (error || !novo) return { ok: false, mensagem: error?.message ?? 'Erro ao atualizar.' };
+          contratoId = novo.id as string;
+        } else {
+          const { error } = await supabase
+            .from('contrato')
+            .update({ plano, fee_mensal, dia_vencimento })
+            .eq('id', contratoId);
+          if (error) return { ok: false, mensagem: error.message };
+        }
+      }
+    }
+
+    if (ja_pago_mes) {
+      const { data: faturaId, error: erroFat } = await supabase.rpc('emitir_fatura', {
+        p_contrato_id: contratoId,
+        p_competencia: competencia,
+      });
+      if (!erroFat && faturaId) {
+        const srv = clienteServico();
+        await srv
+          .from('fatura')
+          .update({
+            status: 'paga',
+            paga_em: hoje,
+            valor: fee_mensal,
+            valor_liquido: fee_mensal,
+            forma_pagamento: 'PIX_DIRETO',
+            descricao: `${plano} — ${competencia.slice(5, 7)}/${competencia.slice(0, 4)}`,
+          })
+          .eq('id', faturaId as string);
+      }
+    }
+
+    atualizar();
+    return {
+      ok: true,
+      mensagem: ja_pago_mes
+        ? 'Serviço salvo e pagamento deste mês já confirmado no caixa!'
+        : 'Serviço e mensalidade salvos com sucesso!',
     };
   } catch (e) {
     return { ok: false, mensagem: (e as Error).message };

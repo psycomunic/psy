@@ -19,9 +19,9 @@ export const TIPOS_CONTA = ['ecommerce', 'trafego', 'outro'] as const;
 export type TipoConta = (typeof TIPOS_CONTA)[number];
 
 export const rotuloTipoConta: Record<TipoConta, string> = {
-  ecommerce: 'Loja online',
-  trafego: 'Só tráfego',
-  outro: 'Outro',
+  ecommerce: 'Loja online / E-commerce',
+  trafego: 'Tráfego pago / Negócio local',
+  outro: 'Site / Social / Outro serviço',
 };
 
 export type ContaResumo = {
@@ -238,15 +238,39 @@ export const unidadeCobranca: Record<Cobranca, string> = {
  * aqui se digita. Virar enum obrigaria uma migração a cada serviço
  * novo que a Psy Comunic resolver vender.
  */
+export const SERVICOS_CONTRATO_RECORRENTE = [
+  'Gestão de Tráfego Pago',
+  'Tráfego Pago (Meta Ads / WhatsApp)',
+  'Tráfego Pago (Google Ads)',
+  'Tráfego Pago (Meta + Google Ads)',
+  'Site por Assinatura (Mensal)',
+  'Tráfego Pago + Site Mensal',
+  'Manutenção e Hospedagem de Site',
+  'Social Media e Conteúdo',
+  'Criativos de Performance',
+  'Google Meu Negócio e SEO Local',
+  'Automação de WhatsApp e CRM',
+  'Gestão de E-commerce Completa',
+  'Gestão de Marketplaces',
+  'Assessoria / Consultoria Mensal',
+] as const;
+
 export const SERVICOS_AVULSOS = [
+  'Gestão de Tráfego Pago',
+  'Tráfego Pago (Meta Ads / WhatsApp)',
+  'Tráfego Pago (Google Ads)',
+  'Site por Assinatura (Mensal)',
+  'Tráfego Pago + Site',
   'Criação de site',
+  'Landing page',
   'Loja virtual',
   'Repaginação da loja',
-  'Landing page',
+  'Manutenção e hospedagem de site',
+  'Social Media e criação de conteúdo',
+  'Criativos para anúncios',
+  'Google Meu Negócio e SEO',
+  'Automação de WhatsApp e integração',
   'Identidade visual',
-  'Otimização de SEO',
-  'Criação de conteúdo',
-  'Automação e integração',
 ] as const;
 
 export type Lead = {
@@ -309,11 +333,16 @@ export type EstagioFunil = {
 export const ESCOPOS_CONTA = [
   'Tráfego Meta Ads',
   'Google Ads',
-  'Criativos de performance',
+  'Site por assinatura (mensal)',
+  'Manutenção e hospedagem de site',
   'Landing page / Site',
-  'Social media',
-  'CRM e automação',
+  'Loja virtual / E-commerce',
+  'Criativos de performance',
+  'Social media e conteúdo',
+  'CRM e automação WhatsApp',
   'SEO / Google Meu Negócio',
+  'Marketplaces',
+  'Assessoria comercial',
 ] as const;
 
 export const ITENS_CHECKLIST_ONBOARDING = [
