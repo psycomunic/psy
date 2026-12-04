@@ -258,6 +258,8 @@ export async function salvarMensalidadeRapida(
       .select('id, plano, fee_mensal, inicio')
       .eq('conta_id', conta_id)
       .is('fim', null)
+      .order('inicio', { ascending: false })
+      .limit(1)
       .maybeSingle();
 
     let contratoId: string;
@@ -279,6 +281,9 @@ export async function salvarMensalidadeRapida(
       contratoId = novo.id as string;
     } else {
       contratoId = aberto.id as string;
+      const inicioEfetivo =
+        (aberto.inicio as string) > hoje ? competencia : (aberto.inicio as string);
+
       const { count } = await supabase
         .from('fatura')
         .select('id', { count: 'exact', head: true })
@@ -287,11 +292,10 @@ export async function salvarMensalidadeRapida(
       if ((count ?? 0) === 0 || Number(aberto.fee_mensal) === fee_mensal) {
         const { error } = await supabase
           .from('contrato')
-          .update({ plano, fee_mensal, dia_vencimento })
+          .update({ plano, fee_mensal, dia_vencimento, inicio: inicioEfetivo })
           .eq('id', contratoId);
         if (error) return { ok: false, mensagem: error.message };
       } else {
-        /* Se já houve fatura com valor diferente e começou antes de hoje, fazemos a transição limpa. */
         if ((aberto.inicio as string) < hoje) {
           await supabase.from('contrato').update({ fim: somarDias(hoje, -1) }).eq('id', contratoId);
           const { data: novo, error } = await supabase
@@ -311,7 +315,7 @@ export async function salvarMensalidadeRapida(
         } else {
           const { error } = await supabase
             .from('contrato')
-            .update({ plano, fee_mensal, dia_vencimento })
+            .update({ plano, fee_mensal, dia_vencimento, inicio: inicioEfetivo })
             .eq('id', contratoId);
           if (error) return { ok: false, mensagem: error.message };
         }

@@ -139,9 +139,20 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
   const conversasCarteira = contas.reduce((s, c) => s + c.conversas + c.leadsCaptados, 0);
   const merCarteira = investimento > 0 && receita > 0 ? Number((receita / investimento).toFixed(2)) : null;
 
-  /* Cálculos financeiros reais da agência no mês */
-  const contratosVigentes = contratos.filter((c) => !c.futuro && !c.fim);
-  const contratoPorConta = new Map(contratosVigentes.map((c) => [c.contaId, c]));
+  /* Cálculos financeiros reais da agência no mês (inclui contratos abertos mesmo se a data inicial caiu mais adiante no mês) */
+  const contratoPorConta = new Map<string, (typeof contratos)[number]>();
+  for (const ct of contratos) {
+    if (ct.fim && ct.fim < hojeIso) continue;
+    const jaTem = contratoPorConta.get(ct.contaId);
+    if (!jaTem || (!ct.futuro && jaTem.futuro)) {
+      contratoPorConta.set(ct.contaId, ct);
+    }
+  }
+  const contratosVigentes = [...contratoPorConta.values()];
+  const mrrAtivo = Math.max(
+    fin.receitaRecorrente,
+    contratosVigentes.reduce((s, c) => s + c.feeMensal, 0),
+  );
   const clientesSemMensalidade = contas.filter((c) => !contratoPorConta.has(c.id));
 
   const naoFaturadoAinda = contratosVigentes
@@ -154,7 +165,7 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
   const lucroRealizadoMes = fin.recebidoLiquidoMes - fin.despesaMes;
   const lucroPrevistoMes = ganhoPrevistoMes - despesaTotalMes;
   const ticketMedio =
-    contratosVigentes.length > 0 ? fin.receitaRecorrente / contratosVigentes.length : 0;
+    contratosVigentes.length > 0 ? mrrAtivo / contratosVigentes.length : 0;
   const progressoCaixaMes =
     ganhoPrevistoMes > 0 ? Math.min(100, (fin.recebidoMes / ganhoPrevistoMes) * 100) : 0;
 
@@ -302,7 +313,7 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Numero
               rotulo="Ganho recorrente / mês"
-              valor={dinheiro(fin.receitaRecorrente)}
+              valor={dinheiro(mrrAtivo)}
               apoio={
                 contratosVigentes.length > 0
                   ? `${contratosVigentes.length} ${contratosVigentes.length === 1 ? 'mensalidade ativa' : 'mensalidades ativas'} · Ticket médio ${dinheiroCurto(ticketMedio)}`
@@ -744,7 +755,7 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
               ) : (
                 <ul className="mt-4 space-y-3">
                   {rankingServicos.slice(0, 5).map(([srv, val]) => {
-                    const pct = fin.receitaRecorrente > 0 ? (val / fin.receitaRecorrente) * 100 : 0;
+                    const pct = mrrAtivo > 0 ? (val / mrrAtivo) * 100 : 0;
                     return (
                       <li key={srv}>
                         <div className="flex items-baseline justify-between gap-3 text-xs">

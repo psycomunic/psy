@@ -201,8 +201,19 @@ function VisaoFinanceira({
   hoje: string;
 }) {
   const competenciaAtual = `${hoje.slice(0, 7)}-01`;
-  const contratosVigentes = contratos.filter((c) => !c.futuro && !c.fim);
-  const contratoPorConta = new Map(contratosVigentes.map((c) => [c.contaId, c]));
+  const contratoPorConta = new Map<string, (typeof contratos)[number]>();
+  for (const ct of contratos) {
+    if (ct.fim && ct.fim < hoje) continue;
+    const jaTem = contratoPorConta.get(ct.contaId);
+    if (!jaTem || (!ct.futuro && jaTem.futuro)) {
+      contratoPorConta.set(ct.contaId, ct);
+    }
+  }
+  const contratosVigentes = [...contratoPorConta.values()];
+  const mrrAtivo = Math.max(
+    fin.receitaRecorrente,
+    contratosVigentes.reduce((s, c) => s + c.feeMensal, 0),
+  );
 
   const naoFaturadoAinda = contratosVigentes
     .filter((c) => !c.faturadoNoMes)
@@ -225,8 +236,8 @@ function VisaoFinanceira({
       : null;
 
   const ticketMedio =
-    contratosVigentes.length > 0 ? fin.receitaRecorrente / contratosVigentes.length : 0;
-  const receitaAnualizada = fin.receitaRecorrente * 12;
+    contratosVigentes.length > 0 ? mrrAtivo / contratosVigentes.length : 0;
+  const receitaAnualizada = mrrAtivo * 12;
 
   /* Avulsos / Projetos emitidos neste mês (faturas sem contrato_id) */
   const avulsosMes = faturas
@@ -292,7 +303,7 @@ function VisaoFinanceira({
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Kpi
             rotulo="Ganhos recorrentes (MRR)"
-            valor={dinheiro(fin.receitaRecorrente)}
+            valor={dinheiro(mrrAtivo)}
             apoio={`${contratosVigentes.length} ${contratosVigentes.length === 1 ? 'cliente recorrente' : 'clientes recorrentes'} · ${dinheiroCurto(receitaAnualizada)}/ano`}
           />
           <Kpi
@@ -386,7 +397,7 @@ function VisaoFinanceira({
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {rankingServicos.map(([servico, info]) => {
-              const fatia = fin.receitaRecorrente > 0 ? (info.valor / fin.receitaRecorrente) * 100 : 0;
+              const fatia = mrrAtivo > 0 ? (info.valor / mrrAtivo) * 100 : 0;
               return (
                 <div key={servico} className="cartao p-5">
                   <div className="flex items-baseline justify-between gap-4">
@@ -448,8 +459,8 @@ function VisaoFinanceira({
                   const pagouMes = fats.some((f) => f.status === 'paga');
                   const vencidaMes = fats.some((f) => estadoNaTela(f) === 'vencida');
                   const fatia =
-                    ct && fin.receitaRecorrente > 0
-                      ? (ct.feeMensal / fin.receitaRecorrente) * 100
+                    ct && mrrAtivo > 0
+                      ? (ct.feeMensal / mrrAtivo) * 100
                       : 0;
 
                   return (

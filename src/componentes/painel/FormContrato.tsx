@@ -1,7 +1,8 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useActionState, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
+import { useRouter } from 'next/navigation';
 import {
   criarContrato,
   reajustarContrato,
@@ -322,19 +323,26 @@ export function BotaoMensalidadeRapida({
   diaAtual?: number;
   rotuloBotao?: string;
 }) {
+  const router = useRouter();
   const [aberto, setAberto] = useState(false);
   const [servicoTexto, setServicoTexto] = useState(
-    servicoAtual || 'Gestão de Tráfego Pago',
+    servicoAtual && servicoAtual !== 'Saturno' ? servicoAtual : 'Gestão de Tráfego Pago',
   );
-  const [estado, acao, pendente] = useActionState<Resultado | null, FormData>(
-    salvarMensalidadeRapida,
-    null,
-  );
+  const [estado, setEstado] = useState<Resultado | null>(null);
+  const [pendente, iniciar] = useTransition();
 
-  const [visto, setVisto] = useState(estado);
-  if (estado !== visto) {
-    setVisto(estado);
-    if (estado?.ok) setAberto(false);
+  function aoSalvar(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setEstado(null);
+    const fd = new FormData(e.currentTarget);
+    iniciar(async () => {
+      const res = await salvarMensalidadeRapida(null, fd);
+      setEstado(res);
+      if (res.ok) {
+        setAberto(false);
+        router.refresh();
+      }
+    });
   }
 
   const temaPortal =
@@ -346,7 +354,13 @@ export function BotaoMensalidadeRapida({
     <>
       <button
         type="button"
-        onClick={() => setAberto(true)}
+        onClick={() => {
+          setServicoTexto(
+            servicoAtual && servicoAtual !== 'Saturno' ? servicoAtual : 'Gestão de Tráfego Pago',
+          );
+          setEstado(null);
+          setAberto(true);
+        }}
         className={
           feeAtual && feeAtual > 0
             ? 'inline-flex items-center gap-1.5 rounded-full border border-fio px-3 py-1 text-xs font-semibold text-neve transition-colors hover:border-fio-forte hover:text-branco'
@@ -364,7 +378,7 @@ export function BotaoMensalidadeRapida({
               onClick={() => !pendente && setAberto(false)}
             >
               <form
-                action={acao}
+                onSubmit={aoSalvar}
                 onClick={(e) => e.stopPropagation()}
                 className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-fio bg-[var(--p-card,#FFFFFF)] p-6 shadow-[0_24px_64px_rgba(11,23,48,0.28)]"
               >

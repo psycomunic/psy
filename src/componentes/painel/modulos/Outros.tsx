@@ -392,9 +392,14 @@ export async function Contas({ papel }: { papel: Papel }) {
     ['administrador', 'gestor', 'operador', 'comercial'].includes(papel) && procedencia === 'banco';
   const podeEditarFinanceiro = podeVerFinanceiro && procedencia === 'banco';
   const saldoPorConta = new Map(saldosMidia.map((s) => [s.contaId, s]));
-  const contratoPorConta = new Map(
-    contratos.filter((c) => !c.futuro && !c.fim).map((c) => [c.contaId, c]),
-  );
+  const contratoPorConta = new Map<string, (typeof contratos)[number]>();
+  for (const ct of contratos) {
+    if (ct.fim && ct.fim < hoje) continue;
+    const jaTem = contratoPorConta.get(ct.contaId);
+    if (!jaTem || (!ct.futuro && jaTem.futuro)) {
+      contratoPorConta.set(ct.contaId, ct);
+    }
+  }
   const feeTotalMensal = [...contratoPorConta.values()].reduce((s, c) => s + c.feeMensal, 0);
 
   const verbaTotalMes = contas.reduce((s, c) => s + c.investimento, 0);
