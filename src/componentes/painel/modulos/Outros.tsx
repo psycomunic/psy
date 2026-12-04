@@ -9,8 +9,11 @@ import {
   interacoesDosLeads,
   listarProspeccao,
   resumoOperacionalPorConta,
+  listarConfigsRecargaMidia,
+  contatosPrincipaisDasContas,
 } from '@/lib/dados/consultas';
 import { consultarSaldosMidia } from '@/lib/ingestao/saldos';
+import { diagnosticarRecargaCliente } from '@/lib/dominio/recarga-midia';
 import { Kpi, SeloSituacao, Progresso, AvisoProcedencia, Secao, Tabela, th, td } from '../base';
 import { CORES_SITUACAO } from '../paleta';
 import { rotuloEstagio } from '@/lib/dados/tipos';
@@ -28,8 +31,9 @@ import {
 } from '../Formularios';
 import { Kanban } from '../Kanban';
 import { FormLead } from '../FormLead';
-import { BotaoExcluirCliente } from '../FormFichaCliente';
+import { BotaoExcluirCliente, BotaoConfigurarRecarga } from '../FormFichaCliente';
 import { BotaoMensalidadeRapida } from '../FormContrato';
+import { hojeBR } from '@/lib/datas';
 import { previsaoPonderada, leadParado } from '@/lib/dominio/metricas.ts';
 
 /* ================================================================== */
@@ -361,20 +365,31 @@ export async function Crm({ papel, abrir }: { papel: Papel; abrir?: string }) {
 
 export async function Contas({ papel }: { papel: Papel }) {
   const podeVerFinanceiro = papel === 'administrador' || papel === 'financeiro';
-  const [{ dados: contas, procedencia }, { dados: contratos }, operacaoPorConta, saldosMidia] =
-    await Promise.all([
-      listarContas(),
-      podeVerFinanceiro
-        ? listarContratos()
-        : Promise.resolve({ dados: [], procedencia: 'banco' as const }),
-      resumoOperacionalPorConta(),
-      consultarSaldosMidia({
-        notificarNoPainel: false,
-        notificarNoWhatsapp: false,
-        notificarNoEmail: false,
-      }),
-    ]);
+  const [
+    { dados: contas, procedencia },
+    { dados: contratos },
+    operacaoPorConta,
+    saldosMidia,
+    configsRecarga,
+    contatosPrincipais,
+  ] = await Promise.all([
+    listarContas(),
+    podeVerFinanceiro
+      ? listarContratos()
+      : Promise.resolve({ dados: [], procedencia: 'banco' as const }),
+    resumoOperacionalPorConta(),
+    consultarSaldosMidia({
+      notificarNoPainel: false,
+      notificarNoWhatsapp: false,
+      notificarNoEmail: false,
+    }),
+    listarConfigsRecargaMidia(),
+    contatosPrincipaisDasContas(),
+  ]);
+  const hoje = hojeBR();
   const podeEscrever = papel === 'administrador' && procedencia === 'banco';
+  const podeEditarOperacao =
+    ['administrador', 'gestor', 'operador', 'comercial'].includes(papel) && procedencia === 'banco';
   const podeEditarFinanceiro = podeVerFinanceiro && procedencia === 'banco';
   const saldoPorConta = new Map(saldosMidia.map((s) => [s.contaId, s]));
   const contratoPorConta = new Map(
@@ -456,7 +471,7 @@ export async function Contas({ papel }: { papel: Papel }) {
               <th scope="col" className={th}>Cliente</th>
               {podeVerFinanceiro ? <th scope="col" className={th}>Mensalidade & Serviço</th> : null}
               <th scope="col" className={th}>Saúde</th>
-              <th scope="col" className={th}>Saldo Meta</th>
+              <th scope="col" className={th}>Saldo & Recarga</th>
               <th scope="col" className={th}>Resultado no mês</th>
               <th scope="col" className={th}>Verba</th>
               <th scope="col" className={th}>Meta do mês</th>
@@ -545,26 +560,91 @@ export async function Contas({ papel }: { papel: Papel }) {
                       </td>
                     ) : null}
                     <td className={td}><SeloSituacao situacao={c.situacao} /></td>
-                    <td className={`${td} tabular whitespace-nowrap`}>
-                      {saldo ? (
-                        <div>
-                          <span className="font-semibold text-branco">
-                            {saldo.modalidade === 'pre_pago' || saldo.saldoDisponivel !== null
-                              ? dinheiroExato(saldo.saldoDisponivel ?? 0)
-                              : 'Pós-pago'}
-                          </span>
-                          {saldo.diasRestantes !== null ? (
-                            <span
-                              className="block text-[0.7rem] font-semibold"
-                              style={{ color: corSaldo }}
-                            >
-                              ~{saldo.diasRestantes.toFixed(1).replace('.', ',')}d
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <span className="text-cinza">—</span>
-                      )}
+                    <td className={`${td} min-w-[14rem]`}>
+                      {(() => {
+                        const cfgRecarga = configsRecarga[c.id] ?? null;
+                        const contatoPrinc = contatosPrincipais[c.id] ?? null;
+                        const diagRecarga = diagnosticarRecargaCliente({
+                          hoje,
+                          contaNome: c.nome,
+                          saldo,
+                          config: cfgRecarga,
+                          contatoFallback: contatoPrinc,
+                        });
+
+                        const corDia =
+                          diagRecarga.urgencia === 'pedir_hoje'
+                            ? CORES_SITUACAO.critico
+                            : diagRecarga.urgencia === 'amanha' ||
+                                diagRecarga.urgencia === 'proximos_dias'
+                              ? CORES_SITUACAO.atencao
+                              : CORES_SITUACAO.saudavel;
+
+                        return (
+                          <div className="space-y-1">
+                            {saldo ? (
+                              <div className="flex items-baseline gap-2">
+                                <span className="tabular font-semibold text-branco">
+                                  {saldo.modalidade === 'pre_pago' || saldo.saldoDisponivel !== null
+                                    ? dinheiroExato(saldo.saldoDisponivel ?? 0)
+                                    : 'Pós-pago'}
+                                </span>
+                                {saldo.diasRestantes !== null ? (
+                                  <span
+                                    className="text-[0.68rem] font-semibold"
+                                    style={{ color: corSaldo }}
+                                  >
+                                    (~{saldo.diasRestantes.toFixed(1).replace('.', ',')}d)
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : null}
+
+                            {cfgRecarga || saldo ? (
+                              <>
+                                <span
+                                  className="block text-xs font-semibold"
+                                  style={{ color: corDia }}
+                                >
+                                  Dia ideal: {diagRecarga.diaIdealRotulo}
+                                </span>
+                                <span className="block max-w-[16rem] truncate text-[0.7rem] text-cinza">
+                                  {diagRecarga.responsavelNome
+                                    ? `${diagRecarga.responsavelNome} · ${diagRecarga.metodoCurto}`
+                                    : diagRecarga.metodoCurto}
+                                  {diagRecarga.valorPadrao
+                                    ? ` (${dinheiro(diagRecarga.valorPadrao)})`
+                                    : ''}
+                                </span>
+                              </>
+                            ) : null}
+
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {diagRecarga.linkWhatsapp ? (
+                                <a
+                                  href={diagRecarga.linkWhatsapp}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[0.7rem] font-semibold text-[#059669] hover:underline"
+                                >
+                                  Pedir no WhatsApp →
+                                </a>
+                              ) : null}
+                              {podeEditarOperacao ? (
+                                <BotaoConfigurarRecarga
+                                  contaId={c.id}
+                                  nomeCliente={c.nome}
+                                  atual={cfgRecarga}
+                                  contatoSugerido={contatoPrinc}
+                                  rotuloBotao={cfgRecarga ? 'Editar recarga' : '+ Regra recarga'}
+                                />
+                              ) : !cfgRecarga && !saldo ? (
+                                <span className="text-cinza">—</span>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className={`${td} tabular`}>
                       {vende ? (

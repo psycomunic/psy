@@ -3,7 +3,18 @@
 import { revalidatePath } from 'next/cache';
 import { sessaoAtual } from '@/lib/supabase/servidor';
 import { clienteServico } from '@/lib/supabase/servico';
-import { ESCOPOS_CONTA, ITENS_CHECKLIST_ONBOARDING, TIPOS_CONTA, type TipoConta } from '@/lib/dados/tipos';
+import {
+  ESCOPOS_CONTA,
+  FREQUENCIAS_RECARGA_MIDIA,
+  ITENS_CHECKLIST_ONBOARDING,
+  METODOS_RECARGA_MIDIA,
+  TIPOS_CONTA,
+  type ConfigRecargaMidia,
+  type FrequenciaRecargaMidia,
+  type MetodoRecargaMidia,
+  type TipoConta,
+} from '@/lib/dados/tipos';
+import { paraNumero } from '@/lib/numero';
 import { PERFIS_METRICA, type PerfilMetrica } from '@/lib/dominio/perfis-metrica';
 import type { Resultado } from './acoes';
 
@@ -59,7 +70,24 @@ export async function salvarFichaCadastral(
     const escopoPermitido = new Set<string>(ESCOPOS_CONTA);
     const escopo = escopoBruto.filter((e) => escopoPermitido.has(e));
 
-    const linksUteis: Record<string, string> = {};
+    const s = clienteServico();
+    const { data: contaExistente } = await s
+      .from('conta')
+      .select('*')
+      .eq('id', contaId)
+      .maybeSingle();
+
+    const linksAntigos =
+      contaExistente &&
+      typeof (contaExistente as Record<string, unknown>).links_uteis === 'object' &&
+      (contaExistente as Record<string, unknown>).links_uteis !== null
+        ? ((contaExistente as Record<string, unknown>).links_uteis as Record<string, unknown>)
+        : {};
+
+    const linksUteis: Record<string, unknown> = {};
+    if (linksAntigos.recarga_midia) {
+      linksUteis.recarga_midia = linksAntigos.recarga_midia;
+    }
     for (const k of ['drive', 'comercial', 'gerenciador', 'extra'] as const) {
       const url = limparTexto(fd, `link_${k}`, 500);
       if (url) linksUteis[k] = url;
@@ -91,7 +119,6 @@ export async function salvarFichaCadastral(
       links_uteis: linksUteis,
     };
 
-    const s = clienteServico();
     let { error } = await s.from('conta').update(payloadCompleto).eq('id', contaId);
     let migrou0053 = true;
 
@@ -240,6 +267,105 @@ export async function removerContatoCliente(
 
     revalidarFicha();
     return { ok: true, mensagem: 'Contato removido.' };
+  } catch (e) {
+    return { ok: false, mensagem: (e as Error).message };
+  }
+}
+
+export async function salvarConfigRecargaMidia(
+  _anterior: Resultado | null,
+  fd: FormData,
+): Promise<Resultado> {
+  try {
+    await exigirEquipeInterna();
+    const contaId = String(fd.get('conta_id') ?? '').trim();
+    if (!contaId) return { ok: false, mensagem: 'Cliente não informado.' };
+
+    const metodoBruto = String(fd.get('metodo_pagamento') ?? 'pix_agencia_gera') as MetodoRecargaMidia;
+    const metodoPagamento: MetodoRecargaMidia = METODOS_RECARGA_MIDIA.includes(metodoBruto)
+      ? metodoBruto
+      : 'pix_agencia_gera';
+
+    const freqBruta = String(fd.get('frequencia') ?? 'conforme_saldo') as FrequenciaRecargaMidia;
+    const frequencia: FrequenciaRecargaMidia = FREQUENCIAS_RECARGA_MIDIA.includes(freqBruta)
+      ? freqBruta
+      : 'conforme_saldo';
+
+    const valorTxt = String(fd.get('valor_padrao') ?? '').trim();
+    const valorNum = valorTxt ? paraNumero(valorTxt) : null;
+    const valorPadrao = valorNum !== null && Number.isFinite(valorNum) && valorNum > 0 ? valorNum : null;
+
+    const diaTxt = String(fd.get('dia_preferido') ?? '').trim();
+    const diaNum = diaTxt ? Math.trunc(paraNumero(diaTxt)) : null;
+    const diaPreferido =
+      diaNum !== null && Number.isFinite(diaNum) && diaNum >= 1 && diaNum <= 28 ? diaNum : null;
+
+    const antTxt = String(fd.get('antecedencia_dias') ?? '').trim();
+    const antNum = antTxt ? Math.trunc(paraNumero(antTxt)) : metodoPagamento === 'boleto_meta' ? 3 : 2;
+    const antecedenciaDias =
+      Number.isFinite(antNum) && antNum >= 1 && antNum <= 10 ? antNum : 2;
+
+    const cfg: ConfigRecargaMidia = {
+      responsavelNome: limparTexto(fd, 'responsavel_nome', 140),
+      responsavelWhatsapp: limparTexto(fd, 'responsavel_whatsapp', 40),
+      responsavelCargo: limparTexto(fd, 'responsavel_cargo', 100),
+      metodoPagamento,
+      frequencia,
+      diaPreferido,
+      valorPadrao,
+      antecedenciaDias,
+      observacoes: limparTexto(fd, 'observacoes', 600),
+    };
+
+    const s = clienteServico();
+
+    /* 1. Salva no fallback universal na tabela `contato` (existente desde a migração 0008),
+          garantindo persistência imediata mesmo antes de rodar a migração 0055. */
+    const { data: regExistente } = await s
+      .from('contato')
+      .select('id')
+      .eq('conta_id', contaId)
+      .eq('cargo', '__recarga_midia__')
+      .limit(1)
+      .maybeSingle();
+
+    const payloadFallback = {
+      conta_id: contaId,
+      nome: cfg.responsavelNome || 'Configuração de Recarga',
+      cargo: '__recarga_midia__',
+      whatsapp: cfg.responsavelWhatsapp,
+      principal: false,
+      observacoes: JSON.stringify(cfg),
+    };
+
+    if (regExistente?.id) {
+      await s.from('contato').update(payloadFallback).eq('id', regExistente.id);
+    } else {
+      await s.from('contato').insert(payloadFallback);
+    }
+
+    /* 2. Tenta gravar também em `conta.recarga_midia` (migração 0055) ou `conta.links_uteis` (0053). */
+    const { error: e0055 } = await s
+      .from('conta')
+      .update({ recarga_midia: cfg })
+      .eq('id', contaId);
+
+    if (e0055) {
+      const { data: atual } = await s.from('conta').select('*').eq('id', contaId).maybeSingle();
+      if (atual && typeof (atual as Record<string, unknown>).links_uteis === 'object') {
+        const links = {
+          ...(((atual as Record<string, unknown>).links_uteis as Record<string, unknown>) ?? {}),
+          recarga_midia: cfg,
+        };
+        await s.from('conta').update({ links_uteis: links }).eq('id', contaId);
+      }
+    }
+
+    revalidarFicha();
+    return {
+      ok: true,
+      mensagem: 'Regra de recarga salva! O dia ideal já está calculado para este cliente.',
+    };
   } catch (e) {
     return { ok: false, mensagem: (e as Error).message };
   }

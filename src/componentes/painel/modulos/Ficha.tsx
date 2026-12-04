@@ -35,7 +35,9 @@ import {
   FormFichaCadastralEBriefing,
   GestaoContatosFicha,
   BotaoExcluirCliente,
+  BotaoConfigurarRecarga,
 } from '../FormFichaCliente';
+import { diagnosticarRecargaCliente } from '@/lib/dominio/recarga-midia';
 import {
   ITENS_CHECKLIST_ONBOARDING,
   SITUACOES_ABERTAS,
@@ -402,6 +404,7 @@ export async function Ficha({
             conta={conta}
             perfil={perfilEfetivo}
             saldoMidia={saldoConta}
+            contatoPrincipal={contatoPrincipal}
             papel={papel}
             ehCliente={ehCliente}
             podeRegistrar={podeRegistrar}
@@ -442,6 +445,7 @@ async function AbaVisao360({
   conta,
   perfil,
   saldoMidia,
+  contatoPrincipal,
   papel,
   ehCliente,
   podeRegistrar,
@@ -449,6 +453,7 @@ async function AbaVisao360({
   conta: ContaFicha;
   perfil: PerfilMetricaEfetivo;
   saldoMidia: Awaited<ReturnType<typeof consultarSaldosMidia>>[number] | null;
+  contatoPrincipal: Awaited<ReturnType<typeof contatosDaConta>>['dados'][number] | null;
   papel: Papel;
   ehCliente: boolean;
   podeRegistrar: boolean;
@@ -550,8 +555,144 @@ async function AbaVisao360({
   const equipeAtiva = equipe.filter((e) => e.ativo).map((e) => ({ id: e.id, nome: e.nome }));
   const ehAdmin = papel === 'administrador';
 
+  const contatoFallbackRecarga = contatoPrincipal
+    ? {
+        nome: contatoPrincipal.nome,
+        whatsapp: contatoPrincipal.whatsapp ?? contatoPrincipal.telefone ?? null,
+      }
+    : null;
+
+  const diagRecarga = diagnosticarRecargaCliente({
+    hoje,
+    contaNome: conta.nome,
+    saldo: saldoMidia,
+    config: conta.recargaMidia,
+    contatoFallback: contatoFallbackRecarga,
+  });
+
+  const corDiaRecarga =
+    diagRecarga.urgencia === 'pedir_hoje'
+      ? CORES_SITUACAO.critico
+      : diagRecarga.urgencia === 'amanha' || diagRecarga.urgencia === 'proximos_dias'
+        ? CORES_SITUACAO.atencao
+        : diagRecarga.urgencia === 'em_dia'
+          ? CORES_SITUACAO.saudavel
+          : '#2563EB';
+
   return (
     <div className="space-y-10">
+      {/* PLANO CLARO DE RECARGA DE ANÚNCIOS DO CLIENTE */}
+      {!ehCliente ? (
+        <Secao
+          titulo="Plano de recarga da conta de anúncios"
+          apoio="Tudo claro num lugar só: quando recarregar sem parar campanhas, com quem falar, como a pessoa paga e qual valor pedir."
+        >
+          <div className="cartao space-y-5 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-fio pb-4">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
+                  style={{
+                    color: corDiaRecarga,
+                    background: `${corDiaRecarga}16`,
+                    border: `1px solid ${corDiaRecarga}35`,
+                  }}
+                >
+                  ● Dia ideal para pagar: {diagRecarga.diaIdealRotulo}
+                </span>
+                {diagRecarga.dataZeraRotulo ? (
+                  <span className="text-xs text-cinza">
+                    Previsão de esgotar saldo: <strong className="text-neve">{diagRecarga.dataZeraRotulo}</strong>
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {diagRecarga.linkWhatsapp ? (
+                  <a
+                    href={diagRecarga.linkWhatsapp}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#059669] px-4 py-2 text-xs font-semibold text-[#FFFFFF] shadow-xs transition-opacity hover:opacity-90"
+                  >
+                    Pedir recarga para {diagRecarga.responsavelNome?.split(' ')[0] ?? 'responsável'} no WhatsApp →
+                  </a>
+                ) : null}
+                {podeRegistrar ? (
+                  <BotaoConfigurarRecarga
+                    contaId={conta.id}
+                    nomeCliente={conta.nome}
+                    atual={conta.recargaMidia}
+                    contatoSugerido={contatoFallbackRecarga}
+                    rotuloBotao={
+                      conta.recargaMidia ? 'Editar regra de recarga' : '+ Configurar regra de recarga'
+                    }
+                  />
+                ) : null}
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-fio bg-marinho-alto/50 p-4">
+                <p className="font-mono text-[0.68rem] uppercase tracking-[0.12em] text-cinza">
+                  1. Quando pedir (sem parar)
+                </p>
+                <p className="mt-1.5 font-display text-base font-extrabold" style={{ color: corDiaRecarga }}>
+                  {diagRecarga.diaIdealRotulo}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-cinza">
+                  {diagRecarga.diaIdealExplicacao}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-fio bg-marinho-alto/50 p-4">
+                <p className="font-mono text-[0.68rem] uppercase tracking-[0.12em] text-cinza">
+                  2. Responsável pelo pagamento
+                </p>
+                <p className="mt-1.5 font-display text-base font-extrabold text-branco">
+                  {diagRecarga.responsavelNome ?? 'Ainda não definido'}
+                </p>
+                <p className="mt-1 text-xs text-cinza">
+                  {diagRecarga.responsavelCargo ? `${diagRecarga.responsavelCargo} · ` : ''}
+                  {diagRecarga.responsavelWhatsapp ?? 'Adicione o WhatsApp no botão acima'}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-fio bg-marinho-alto/50 p-4">
+                <p className="font-mono text-[0.68rem] uppercase tracking-[0.12em] text-cinza">
+                  3. Como faz o pagamento
+                </p>
+                <p className="mt-1.5 font-display text-base font-extrabold text-branco">
+                  {diagRecarga.metodoCurto}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-cinza">
+                  {diagRecarga.metodoRotulo}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-fio bg-marinho-alto/50 p-4">
+                <p className="font-mono text-[0.68rem] uppercase tracking-[0.12em] text-cinza">
+                  4. Valor habitual & Rotina
+                </p>
+                <p className="tabular mt-1.5 font-display text-base font-extrabold text-branco">
+                  {diagRecarga.valorPadrao ? dinheiro(diagRecarga.valorPadrao) : 'Variável'}
+                </p>
+                <p className="mt-1 text-xs text-cinza">
+                  {diagRecarga.frequenciaRotulo}
+                </p>
+              </div>
+            </div>
+
+            {diagRecarga.observacoes ? (
+              <p className="rounded-xl border border-fio bg-white/[0.02] px-4 py-2.5 text-xs text-neve">
+                <strong className="font-semibold text-branco">Regra combinada:</strong>{' '}
+                {diagRecarga.observacoes}
+              </p>
+            ) : null}
+          </div>
+        </Secao>
+      ) : null}
+
       {/* 1. RADAR: O QUE PRECISA SER FEITO AGORA */}
       {!ehCliente ? (
         <Secao

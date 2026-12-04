@@ -361,6 +361,54 @@ export type LinksUteisConta = {
   extra?: string;
 };
 
+export const METODOS_RECARGA_MIDIA = [
+  'pix_agencia_gera',
+  'pix_cliente_direto',
+  'pix_para_agencia',
+  'boleto_meta',
+  'cartao_cliente',
+  'cartao_agencia',
+] as const;
+export type MetodoRecargaMidia = (typeof METODOS_RECARGA_MIDIA)[number];
+
+export const rotuloMetodoRecarga: Record<MetodoRecargaMidia, string> = {
+  pix_agencia_gera: 'PIX na Meta (agência gera código e envia)',
+  pix_cliente_direto: 'PIX na Meta (cliente entra e paga direto)',
+  pix_para_agencia: 'PIX p/ agência (agência recarrega na conta)',
+  boleto_meta: 'Boleto bancário Meta (1 a 3 dias úteis)',
+  cartao_cliente: 'Cartão de crédito do cliente (automático)',
+  cartao_agencia: 'Cartão da agência (reembolso combinado)',
+};
+
+export const FREQUENCIAS_RECARGA_MIDIA = [
+  'conforme_saldo',
+  'semanal',
+  'quinzenal',
+  'mensal',
+] as const;
+export type FrequenciaRecargaMidia = (typeof FREQUENCIAS_RECARGA_MIDIA)[number];
+
+export const rotuloFrequenciaRecarga: Record<FrequenciaRecargaMidia, string> = {
+  conforme_saldo: 'Quando o saldo baixar (automático)',
+  semanal: 'Toda semana (dia fixo)',
+  quinzenal: 'Quinzenal (dias 1 e 15)',
+  mensal: 'Uma vez por mês (dia fixo)',
+};
+
+export type ConfigRecargaMidia = {
+  responsavelNome: string | null;
+  responsavelWhatsapp: string | null;
+  responsavelCargo: string | null;
+  metodoPagamento: MetodoRecargaMidia;
+  frequencia: FrequenciaRecargaMidia;
+  /** Em `semanal`: 1 (segunda) a 6 (sábado). Em `mensal`: 1 a 28. */
+  diaPreferido: number | null;
+  valorPadrao: number | null;
+  /** Quantos dias ANTES de zerar devemos pedir a recarga para nunca pausar. */
+  antecedenciaDias: number;
+  observacoes: string | null;
+};
+
 export type MetaMesConta = {
   receitaMeta: number | null;
   verbaMeta: number | null;
@@ -400,6 +448,7 @@ export type ContaFicha = {
   ofertaPrincipal: string | null;
   diferenciais: string | null;
   linksUteis: LinksUteisConta;
+  recargaMidia?: ConfigRecargaMidia | null;
   checklistOnboarding: Record<string, boolean>;
   /** Nota de 0 a 100 e o porquê. */
   pontuacao: number | null;

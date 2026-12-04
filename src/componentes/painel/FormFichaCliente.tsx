@@ -9,26 +9,35 @@ import {
   alternarChecklistConta,
   salvarContatoCliente,
   removerContatoCliente,
+  salvarConfigRecargaMidia,
 } from '@/app/painel/acoes-cliente';
 import { criarTarefa, concluirTarefa } from '@/app/painel/acoes-tarefa';
 import { criarProjeto, moverProjeto } from '@/app/painel/acoes-projeto';
 import {
   ESCOPOS_CONTA,
+  FREQUENCIAS_RECARGA_MIDIA,
   ITENS_CHECKLIST_ONBOARDING,
+  METODOS_RECARGA_MIDIA,
   PRIORIDADES,
   RECORRENCIAS,
   SITUACOES_PROJETO,
   TIPOS_PROJETO,
+  rotuloFrequenciaRecarga,
+  rotuloMetodoRecarga,
   rotuloPrioridade,
   rotuloRecorrencia,
   rotuloSituacaoConta,
   rotuloSituacaoProjeto,
   rotuloTipoProjeto,
+  type ConfigRecargaMidia,
   type ContaFicha,
   type Contato,
+  type FrequenciaRecargaMidia,
   type MetaMesConta,
+  type MetodoRecargaMidia,
   type SituacaoProjeto,
 } from '@/lib/dados/tipos';
+import { DIAS_SEMANA_RECARGA } from '@/lib/dominio/recarga-midia';
 import {
   PERFIS_METRICA,
   rotuloPerfilMetrica,
@@ -1131,6 +1140,270 @@ export function BotaoExcluirCliente({
                   </button>
                 </div>
               </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
+
+/* ================================================================== */
+/* Configuração clara de Recarga de Anúncios por Cliente              */
+/* ================================================================== */
+
+export function BotaoConfigurarRecarga({
+  contaId,
+  nomeCliente,
+  atual,
+  contatoSugerido,
+  rotuloBotao,
+}: {
+  contaId: string;
+  nomeCliente: string;
+  atual?: ConfigRecargaMidia | null;
+  contatoSugerido?: { nome: string; whatsapp: string | null } | null;
+  rotuloBotao?: string;
+}) {
+  const [aberto, setAberto] = useState(false);
+  const [metodo, setMetodo] = useState<MetodoRecargaMidia>(
+    atual?.metodoPagamento ?? 'pix_agencia_gera',
+  );
+  const [frequencia, setFrequencia] = useState<FrequenciaRecargaMidia>(
+    atual?.frequencia ?? 'conforme_saldo',
+  );
+  const [estado, acao, pendente] = useActionState<Resultado | null, FormData>(
+    salvarConfigRecargaMidia,
+    null,
+  );
+
+  const [visto, setVisto] = useState(estado);
+  if (estado !== visto) {
+    setVisto(estado);
+    if (estado?.ok) setAberto(false);
+  }
+
+  const temaPortal =
+    typeof document !== 'undefined' && document.documentElement.dataset.painelTema === 'escuro'
+      ? 'escuro'
+      : 'claro';
+
+  const antecedenciaSugerida =
+    atual?.antecedenciaDias ?? (metodo === 'boleto_meta' ? 3 : 2);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setAberto(true)}
+        className={
+          atual
+            ? 'inline-flex items-center gap-1.5 rounded-full border border-fio px-3 py-1 text-xs font-semibold text-neve transition-colors hover:border-fio-forte hover:text-branco'
+            : 'inline-flex items-center gap-1.5 rounded-full border border-magenta/35 bg-magenta/10 px-3 py-1 text-xs font-semibold text-magenta-texto transition-colors hover:bg-magenta hover:text-[#FFFFFF]'
+        }
+      >
+        {rotuloBotao ?? (atual ? 'Editar recarga' : '+ Configurar recarga')}
+      </button>
+
+      {aberto && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              data-painel-tema={temaPortal}
+              className="painel-portal fixed inset-0 z-[90] flex items-center justify-center bg-[#0B1730]/55 p-4 backdrop-blur-xs"
+              onClick={() => !pendente && setAberto(false)}
+            >
+              <form
+                action={acao}
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-fio bg-[var(--p-card,#FFFFFF)] p-6 shadow-[0_24px_64px_rgba(11,23,48,0.28)]"
+              >
+                <input type="hidden" name="conta_id" value={contaId} />
+
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h3 className="font-display text-lg font-extrabold tracking-[-0.02em] text-branco">
+                      Regra de recarga · {nomeCliente}
+                    </h3>
+                    <p className="mt-1 text-xs text-cinza">
+                      Deixe registrado com quem falar, como a pessoa paga e qual a margem segura para a campanha nunca parar.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAberto(false)}
+                    className="rounded-lg px-2 py-1 text-sm text-cinza hover:text-branco"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className="mt-5 space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className={rotuloCss}>Quem paga a recarga? *</label>
+                      <input
+                        name="responsavel_nome"
+                        defaultValue={atual?.responsavelNome ?? contatoSugerido?.nome ?? ''}
+                        placeholder="Ex.: Bruno (Dono), Mariana (Financeiro)"
+                        className={`mt-1.5 ${campo}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={rotuloCss}>WhatsApp dessa pessoa</label>
+                      <input
+                        name="responsavel_whatsapp"
+                        defaultValue={atual?.responsavelWhatsapp ?? contatoSugerido?.whatsapp ?? ''}
+                        placeholder="(47) 99999-9999"
+                        className={`mt-1.5 ${campo}`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className={rotuloCss}>Cargo / Relação</label>
+                      <input
+                        name="responsavel_cargo"
+                        defaultValue={atual?.responsavelCargo ?? ''}
+                        placeholder="Ex.: Sócio, Financeiro, Esposa..."
+                        className={`mt-1.5 ${campo}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={rotuloCss}>Valor habitual de cada recarga (R$)</label>
+                      <input
+                        name="valor_padrao"
+                        inputMode="decimal"
+                        defaultValue={atual?.valorPadrao ? String(atual.valorPadrao) : ''}
+                        placeholder="Ex.: 500"
+                        className={`mt-1.5 ${campo}`}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className={rotuloCss}>Como essa pessoa faz o pagamento normalmente?</label>
+                    <select
+                      name="metodo_pagamento"
+                      value={metodo}
+                      onChange={(e) => setMetodo(e.target.value as MetodoRecargaMidia)}
+                      className={`mt-1.5 ${campo}`}
+                    >
+                      {METODOS_RECARGA_MIDIA.map((m) => (
+                        <option key={m} value={m}>
+                          {rotuloMetodoRecarga[m]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className={rotuloCss}>Quando costuma recarregar?</label>
+                      <select
+                        name="frequencia"
+                        value={frequencia}
+                        onChange={(e) => setFrequencia(e.target.value as FrequenciaRecargaMidia)}
+                        className={`mt-1.5 ${campo}`}
+                      >
+                        {FREQUENCIAS_RECARGA_MIDIA.map((f) => (
+                          <option key={f} value={f}>
+                            {rotuloFrequenciaRecarga[f]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {frequencia === 'semanal' ? (
+                      <div>
+                        <label className={rotuloCss}>Qual dia da semana?</label>
+                        <select
+                          name="dia_preferido"
+                          defaultValue={String(atual?.diaPreferido ?? 1)}
+                          className={`mt-1.5 ${campo}`}
+                        >
+                          {Object.entries(DIAS_SEMANA_RECARGA).map(([num, nome]) => (
+                            <option key={num} value={num}>
+                              {nome}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : frequencia === 'mensal' ? (
+                      <div>
+                        <label className={rotuloCss}>Qual dia do mês? (1 a 28)</label>
+                        <input
+                          name="dia_preferido"
+                          inputMode="numeric"
+                          defaultValue={String(atual?.diaPreferido ?? 5)}
+                          className={`mt-1.5 ${campo}`}
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className={rotuloCss}>Avisar quantos dias antes de zerar?</label>
+                        <input
+                          name="antecedencia_dias"
+                          inputMode="numeric"
+                          key={metodo}
+                          defaultValue={String(antecedenciaSugerida)}
+                          className={`mt-1.5 ${campo}`}
+                        />
+                        <p className="mt-1 text-[0.68rem] text-cinza">
+                          {metodo === 'boleto_meta'
+                            ? 'Recomendado 3 dias (boleto leva até 2 dias úteis p/ compensar).'
+                            : 'Recomendado 2 dias de folga para nunca travar a entrega.'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {frequencia === 'semanal' || frequencia === 'mensal' || frequencia === 'quinzenal' ? (
+                    <div>
+                      <label className={rotuloCss}>Margem mínima caso o saldo baixe antes (dias)</label>
+                      <input
+                        name="antecedencia_dias"
+                        inputMode="numeric"
+                        defaultValue={String(antecedenciaSugerida)}
+                        className={`mt-1.5 ${campo}`}
+                      />
+                    </div>
+                  ) : null}
+
+                  <div>
+                    <label className={rotuloCss}>Observação rápida (horário, chave, regra interna)</label>
+                    <input
+                      name="observacoes"
+                      defaultValue={atual?.observacoes ?? ''}
+                      placeholder="Ex.: Pede sempre pela manhã; mandar QR Code no grupo..."
+                      className={`mt-1.5 ${campo}`}
+                    />
+                  </div>
+                </div>
+
+                {estado && !estado.ok ? (
+                  <div className="mt-4">
+                    <Aviso r={estado} />
+                  </div>
+                ) : null}
+
+                <div className="mt-6 flex flex-wrap justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setAberto(false)}
+                    className="rounded-full border border-fio px-5 py-2.5 text-xs font-semibold text-neve hover:text-branco"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={pendente}
+                    className="botao-3d-azul rounded-full px-6 py-2.5 text-xs font-semibold disabled:opacity-60"
+                  >
+                    {pendente ? 'Salvando...' : 'Salvar regra de recarga'}
+                  </button>
+                </div>
+              </form>
             </div>,
             document.body,
           )

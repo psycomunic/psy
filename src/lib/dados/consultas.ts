@@ -44,6 +44,7 @@ import type {
   ArquivoDaPostagem,
   Contato,
   LinksUteisConta,
+  ConfigRecargaMidia,
   MetaMesConta,
   ResumoCarteiraOperacional,
   RelatorioResumo,
@@ -55,6 +56,7 @@ import type {
 import { ESTAGIOS } from './tipos';
 import * as demo from './demonstracao';
 import { hojeBR, somarDias } from '@/lib/datas';
+import { parsearConfigRecarga } from '@/lib/dominio/recarga-midia';
 
 /**
  * A camada de dados da plataforma.
@@ -796,7 +798,7 @@ export async function fichaDaConta(
 
   const supabase = await clienteServidor();
 
-  const [rConta, rSaude] = await Promise.all([
+  const [rConta, rSaude, rContatoRecarga] = await Promise.all([
     supabase
       .from('conta')
       .select('*, perfil:responsavel_id(nome)')
@@ -806,6 +808,13 @@ export async function fichaDaConta(
       .from('saude_conta')
       .select('pontuacao, tarefas_atrasadas, inadimplencia, dias_sem_registro')
       .eq('conta_id', contaId)
+      .maybeSingle(),
+    supabase
+      .from('contato')
+      .select('observacoes')
+      .eq('conta_id', contaId)
+      .eq('cargo', '__recarga_midia__')
+      .limit(1)
       .maybeSingle(),
   ]);
 
@@ -822,6 +831,20 @@ export async function fichaDaConta(
     c.checklist_onboarding && typeof c.checklist_onboarding === 'object'
       ? (c.checklist_onboarding as Record<string, unknown>)
       : {};
+
+  let fallbackContatoJson: unknown = null;
+  if (typeof rContatoRecarga.data?.observacoes === 'string') {
+    try {
+      fallbackContatoJson = JSON.parse(rContatoRecarga.data.observacoes);
+    } catch {
+      fallbackContatoJson = null;
+    }
+  }
+
+  const recargaMidia =
+    parsearConfigRecarga(c.recarga_midia) ??
+    parsearConfigRecarga(linksBruto.recarga_midia) ??
+    parsearConfigRecarga(fallbackContatoJson);
 
   const linksUteis: LinksUteisConta = {
     drive: typeof linksBruto.drive === 'string' && linksBruto.drive ? linksBruto.drive : undefined,
@@ -865,6 +888,7 @@ export async function fichaDaConta(
     ofertaPrincipal: (c.oferta_principal as string) ?? null,
     diferenciais: (c.diferenciais as string) ?? null,
     linksUteis,
+    recargaMidia,
     checklistOnboarding,
     pontuacao: s?.pontuacao === null || s?.pontuacao === undefined ? null : Number(s.pontuacao),
     tarefasAtrasadas: Number(s?.tarefas_atrasadas ?? 0),
@@ -1739,13 +1763,14 @@ export async function contatosPrincipaisDasContas(): Promise<
   const supabase = await clienteServidor();
   const { data, error } = await supabase
     .from('contato')
-    .select('conta_id, nome, email, whatsapp, telefone, principal')
+    .select('conta_id, nome, cargo, email, whatsapp, telefone, principal')
     .order('principal', { ascending: false });
 
   if (error) return {};
 
   const mapa: Record<string, { nome: string; email: string | null; whatsapp: string | null }> = {};
   for (const c of data ?? []) {
+    if (c.cargo === '__recarga_midia__') continue;
     const contaId = c.conta_id as string;
     if (mapa[contaId]) continue;
     const fone = ((c.whatsapp as string) || (c.telefone as string) || '').trim() || null;
@@ -1967,17 +1992,60 @@ export async function contatosDaConta(contaId: string): Promise<Resposta<Contato
   if (faltamTabelas(error)) return semBanco([]);
 
   return doBanco(
-    (data ?? []).map((c) => ({
-      id: c.id as string,
-      contaId: c.conta_id as string,
-      nome: c.nome as string,
-      cargo: (c.cargo as string) ?? null,
-      email: (c.email as string) ?? null,
-      telefone: (c.telefone as string) ?? null,
-      whatsapp: (c.whatsapp as string) ?? null,
-      principal: Boolean(c.principal),
-    })),
+    (data ?? [])
+      .filter((c) => c.cargo !== '__recarga_midia__')
+      .map((c) => ({
+        id: c.id as string,
+        contaId: c.conta_id as string,
+        nome: c.nome as string,
+        cargo: (c.cargo as string) ?? null,
+        email: (c.email as string) ?? null,
+        telefone: (c.telefone as string) ?? null,
+        whatsapp: (c.whatsapp as string) ?? null,
+        principal: Boolean(c.principal),
+      })),
   );
+}
+
+/**
+ * Busca as regras de recarga de mídia de todas as contas acessíveis numa única rodada
+ * (compatível tanto com `conta.recarga_midia` quanto com o fallback em `contato`).
+ */
+export async function listarConfigsRecargaMidia(): Promise<Record<string, ConfigRecargaMidia>> {
+  if (!bancoConfigurado) return {};
+
+  const supabase = await clienteServidor();
+  const [rContas, rContatos] = await Promise.all([
+    supabase.from('conta').select('*'),
+    supabase
+      .from('contato')
+      .select('conta_id, observacoes')
+      .eq('cargo', '__recarga_midia__'),
+  ]);
+
+  const mapa: Record<string, ConfigRecargaMidia> = {};
+
+  for (const ct of rContatos.data ?? []) {
+    if (typeof ct.observacoes !== 'string') continue;
+    try {
+      const cfg = parsearConfigRecarga(JSON.parse(ct.observacoes));
+      if (cfg) mapa[ct.conta_id as string] = cfg;
+    } catch {
+      /* ignora JSON malformado */
+    }
+  }
+
+  for (const c of (rContas.data ?? []) as Record<string, unknown>[]) {
+    const id = c.id as string;
+    const links =
+      c.links_uteis && typeof c.links_uteis === 'object'
+        ? (c.links_uteis as Record<string, unknown>)
+        : {};
+    const cfg = parsearConfigRecarga(c.recarga_midia) ?? parsearConfigRecarga(links.recarga_midia);
+    if (cfg) mapa[id] = cfg;
+  }
+
+  return mapa;
 }
 
 export async function metaAtualDaConta(contaId: string): Promise<MetaMesConta> {

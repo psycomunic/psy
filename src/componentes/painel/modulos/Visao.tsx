@@ -5,14 +5,19 @@ import {
   listarContratos,
   listarTarefas,
   listarPropostas,
+  listarConfigsRecargaMidia,
+  contatosPrincipaisDasContas,
 } from '@/lib/dados/consultas';
 import { resumoDaOperacao, atividadeRecente } from '@/lib/dados/operacao';
 import { consultarSaldosMidia } from '@/lib/ingestao/saldos';
+import { diagnosticarRecargaCliente, type UrgenciaRecarga } from '@/lib/dominio/recarga-midia';
 import { SeloSituacao, AvisoProcedencia, Progresso } from '../base';
 import { Anel, Numero, Bloco, Pendencia, Atalho, LinhaDoTempo } from '../Painel';
 import { BotaoMensalidadeRapida } from '../FormContrato';
+import { BotaoConfigurarRecarga } from '../FormFichaCliente';
 import { CORES_SITUACAO } from '../paleta';
 import { dinheiro, dinheiroExato, dinheiroCurto, numero, vezes, diasAte } from '@/lib/formato';
+import { hojeBR } from '@/lib/datas';
 import type { ContaResumo } from '@/lib/dados/tipos';
 import type { Papel } from '@/lib/papeis';
 
@@ -74,6 +79,8 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
     resumo,
     eventos,
     saldosMidia,
+    configsRecarga,
+    contatosPrincipais,
   ] = await Promise.all([
     listarContas(),
     financeiroDoMes(),
@@ -83,7 +90,42 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
     resumoDaOperacao(),
     atividadeRecente(10),
     papel !== 'financeiro' ? consultarSaldosMidia({ notificarNoPainel: true }) : Promise.resolve([]),
+    listarConfigsRecargaMidia(),
+    contatosPrincipaisDasContas(),
   ]);
+
+  const hojeIso = hojeBR();
+  const podeEditarOperacao =
+    ['administrador', 'gestor', 'operador', 'comercial'].includes(papel) && procedencia === 'banco';
+  const saldoPorConta = new Map(saldosMidia.map((s) => [s.contaId, s]));
+
+  const PESO_URGENCIA_RECARGA: Record<UrgenciaRecarga, number> = {
+    pedir_hoje: 0,
+    amanha: 1,
+    proximos_dias: 2,
+    sem_dados: 3,
+    em_dia: 4,
+    automatico: 5,
+  };
+
+  const painelRecargas = contas
+    .filter((c) => saldoPorConta.has(c.id) || configsRecarga[c.id] || c.tipo === 'trafego')
+    .map((c) => {
+      const saldo = saldoPorConta.get(c.id) ?? null;
+      const cfg = configsRecarga[c.id] ?? null;
+      const contato = contatosPrincipais[c.id] ?? null;
+      const diag = diagnosticarRecargaCliente({
+        hoje: hojeIso,
+        contaNome: c.nome,
+        saldo,
+        config: cfg,
+        contatoFallback: contato,
+      });
+      return { conta: c, saldo, cfg, contato, diag };
+    })
+    .sort((a, b) => PESO_URGENCIA_RECARGA[a.diag.urgencia] - PESO_URGENCIA_RECARGA[b.diag.urgencia]);
+
+  const recargasHoje = painelRecargas.filter((r) => r.diag.urgencia === 'pedir_hoje');
 
   const saldosUrgentes = saldosMidia.filter(
     (s) => s.nivel === 'zerado' || s.nivel === 'critico',
@@ -133,7 +175,7 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
   );
 
   const totalAlertasHoje =
-    saldosUrgentes.length +
+    recargasHoje.length +
     emRisco.length +
     atencao.length +
     atrasadas.length +
@@ -511,62 +553,75 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
             )}
           </div>
 
-          {/* Saldos ao Vivo Meta Ads */}
-          {saldosMidia.length > 0 ? (
+          {/* Central de Recargas & Saldos de Anúncios */}
+          {painelRecargas.length > 0 ? (
             <div className="cartao p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-fio pb-4">
                 <div>
                   <h2 className="font-display text-lg font-bold tracking-[-0.025em] text-branco">
-                    Saldos ao vivo · Meta Ads
+                    Central de recargas de anúncios
                   </h2>
                   <p className="mt-0.5 text-xs text-cinza">
-                    Cruzado com o ritmo diário dos últimos 7 dias. Contas abaixo de R$ 150 disparam alerta automático.
+                    Quando pedir, com quem falar, como cada cliente paga e o dia ideal para nunca deixar campanha parar.
                   </p>
                 </div>
-                <Link
-                  href="/painel/metricas"
-                  className="rounded-full border border-fio px-3.5 py-1.5 text-xs font-semibold text-neve transition-colors hover:border-fio-forte hover:text-branco"
-                >
-                  Abrir métricas
-                </Link>
+                {recargasHoje.length > 0 ? (
+                  <span
+                    className="rounded-full px-3 py-1 text-xs font-bold"
+                    style={{
+                      color: CORES_SITUACAO.critico,
+                      background: `${CORES_SITUACAO.critico}16`,
+                      border: `1px solid ${CORES_SITUACAO.critico}35`,
+                    }}
+                  >
+                    ● {recargasHoje.length} {recargasHoje.length === 1 ? 'pedir hoje' : 'pedir hoje'}
+                  </span>
+                ) : null}
               </div>
 
               <div className="mt-4 grid gap-3.5 sm:grid-cols-2">
-                {saldosMidia.map((s) => {
+                {painelRecargas.map(({ conta: c, saldo: s, cfg, contato, diag }) => {
                   const cor =
-                    s.nivel === 'zerado' || s.nivel === 'critico'
+                    diag.urgencia === 'pedir_hoje'
                       ? CORES_SITUACAO.critico
-                      : s.nivel === 'atencao'
+                      : diag.urgencia === 'amanha' || diag.urgencia === 'proximos_dias'
                         ? CORES_SITUACAO.atencao
-                        : s.nivel === 'saudavel'
+                        : diag.urgencia === 'em_dia'
                           ? CORES_SITUACAO.saudavel
-                          : '#2563EB';
-                  const rotuloNivel =
-                    s.nivel === 'zerado'
-                      ? 'Esgotado'
-                      : s.nivel === 'critico'
-                        ? 'Saldo baixo'
-                        : s.nivel === 'atencao'
-                          ? 'Recarregar logo'
-                          : s.nivel === 'saudavel'
-                            ? 'Em dia'
-                            : 'Pós-pago';
+                          : diag.urgencia === 'automatico'
+                            ? '#2563EB'
+                            : CORES_SITUACAO.sem_dado;
 
                   return (
-                    <Link
-                      key={s.contaId}
-                      href={`/painel/metricas?conta=${s.contaId}`}
-                      className="group flex flex-col justify-between gap-3 rounded-2xl border border-fio bg-marinho-alto/45 p-4 transition-all hover:-translate-y-0.5 hover:border-fio-forte"
+                    <div
+                      key={c.id}
+                      className="flex flex-col justify-between gap-3.5 rounded-2xl border border-fio bg-marinho-alto/45 p-4"
                     >
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="min-w-0">
-                          <p className="truncate font-display text-sm font-bold text-branco">
-                            {s.contaNome}
-                          </p>
-                          <p className="mt-0.5 truncate font-mono text-[0.66rem] uppercase tracking-[0.1em] text-cinza">
-                            {s.adAccountNome}
+                          <Link
+                            href={`/painel/contas?ficha=${c.id}`}
+                            className="truncate font-display text-sm font-bold text-branco hover:underline"
+                          >
+                            {c.nome}
+                          </Link>
+                          <p className="mt-0.5 truncate text-xs text-cinza">
+                            {s ? (
+                              <>
+                                Saldo:{' '}
+                                <strong className="tabular font-semibold text-neve">
+                                  {s.modalidade === 'pre_pago' || s.saldoDisponivel !== null
+                                    ? dinheiroExato(s.saldoDisponivel ?? 0)
+                                    : 'Pós-pago'}
+                                </strong>
+                                {diag.dataZeraRotulo ? ` · zera ${diag.dataZeraRotulo}` : ''}
+                              </>
+                            ) : (
+                              'Controle por rotina combinada'
+                            )}
                           </p>
                         </div>
+
                         <span
                           className="shrink-0 rounded-full px-2.5 py-0.5 text-[0.68rem] font-semibold"
                           style={{
@@ -575,21 +630,56 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
                             border: `1px solid ${cor}35`,
                           }}
                         >
-                          ● {rotuloNivel}
+                          ● {diag.diaIdealRotulo}
                         </span>
                       </div>
 
-                      <div>
-                        <p className="tabular font-display text-xl font-extrabold tracking-[-0.03em] text-branco">
-                          {s.modalidade === 'pre_pago' || s.saldoDisponivel !== null
-                            ? dinheiroExato(s.saldoDisponivel ?? 0)
-                            : s.faturaAberta !== null
-                              ? `${dinheiroExato(s.faturaAberta)} aberto`
-                              : 'Automático'}
+                      <dl className="space-y-1.5 rounded-xl border border-fio bg-[var(--p-card,#FFFFFF)] p-3 text-xs">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <dt className="text-cinza">Quem paga:</dt>
+                          <dd className="truncate font-semibold text-branco">
+                            {diag.responsavelNome
+                              ? `${diag.responsavelNome}${diag.responsavelCargo ? ` (${diag.responsavelCargo})` : ''}`
+                              : 'Não informado'}
+                          </dd>
+                        </div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <dt className="text-cinza">Como paga:</dt>
+                          <dd className="truncate font-medium text-neve">
+                            {diag.metodoCurto}
+                            {diag.valorPadrao ? ` · ${dinheiro(diag.valorPadrao)}` : ''}
+                          </dd>
+                        </div>
+                        <p className="pt-1 text-[0.68rem] leading-snug text-cinza">
+                          {diag.diaIdealExplicacao}
                         </p>
-                        <p className="mt-1 text-xs leading-relaxed text-cinza">{s.resumo}</p>
+                      </dl>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {diag.linkWhatsapp ? (
+                          <a
+                            href={diag.linkWhatsapp}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#059669]/35 bg-[#059669]/10 px-3 py-1 text-xs font-semibold text-[#059669] transition-colors hover:bg-[#059669] hover:text-[#FFFFFF]"
+                          >
+                            Pedir recarga no WhatsApp →
+                          </a>
+                        ) : (
+                          <span className="text-[0.68rem] text-cinza">Sem WhatsApp cadastrado</span>
+                        )}
+
+                        {podeEditarOperacao ? (
+                          <BotaoConfigurarRecarga
+                            contaId={c.id}
+                            nomeCliente={c.nome}
+                            atual={cfg}
+                            contatoSugerido={contato}
+                            rotuloBotao={cfg ? 'Editar' : '+ Configurar'}
+                          />
+                        ) : null}
                       </div>
-                    </Link>
+                    </div>
                   );
                 })}
               </div>
@@ -710,18 +800,17 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
         >
           {totalAlertasHoje > 0 ? (
             <ul className="space-y-3">
-              {saldosUrgentes.map((s) => (
+              {recargasHoje.map(({ conta: cr, saldo: sr, diag: dr }) => (
                 <Pendencia
-                  key={`saldo-${s.contaId}`}
-                  severidade={s.nivel === 'zerado' ? 'critico' : 'atencao'}
-                  titulo={
-                    s.nivel === 'zerado'
-                      ? `Saldo esgotado: ${s.contaNome} (${dinheiroExato(s.saldoDisponivel ?? 0)})`
-                      : `Saldo baixo: ${s.contaNome} (${dinheiroExato(s.saldoDisponivel ?? 0)})`
+                  key={`recarga-${cr.id}`}
+                  severidade={sr?.nivel === 'zerado' ? 'critico' : 'atencao'}
+                  titulo={`Pedir recarga hoje: ${cr.nome}${sr && sr.saldoDisponivel !== null ? ` (${dinheiroExato(sr.saldoDisponivel)})` : ''}`}
+                  detalhe={
+                    (dr.responsavelNome ? `Falar com ${dr.responsavelNome} · ` : '') +
+                    `${dr.metodoCurto}${dr.valorPadrao ? ` (${dinheiro(dr.valorPadrao)})` : ''}. ${dr.diaIdealExplicacao}`
                   }
-                  detalhe={s.resumo}
-                  href={`/painel/metricas?conta=${s.contaId}`}
-                  acao="Ver conta"
+                  href={`/painel/contas?ficha=${cr.id}`}
+                  acao="Abrir recarga"
                 />
               ))}
               {emRisco.map((c) => (

@@ -568,6 +568,7 @@ export function fichaDemo(contaId: string): ContaFicha | null {
     ofertaPrincipal: null,
     diferenciais: null,
     linksUteis: {},
+    recargaMidia: null,
     checklistOnboarding: { acessos: true, rastreamento: true, fontes: true },
     pontuacao: c.sit === "saudavel" ? 96 : c.sit === "atencao" ? 72 : c.sit === "critico" ? 38 : 55,
     tarefasAtrasadas: problemas,
