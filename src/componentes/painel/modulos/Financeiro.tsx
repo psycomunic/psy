@@ -770,9 +770,21 @@ function Contratos({
               </div>
 
               <div className="space-y-3">
-                {c.futuro ? null : (
-                  <BotaoFaturar contratoId={c.id} jaFaturado={c.faturadoNoMes} />
-                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  {c.futuro ? null : (
+                    <BotaoFaturar contratoId={c.id} jaFaturado={c.faturadoNoMes} />
+                  )}
+                  {podeMexer && !c.fim ? (
+                    <BotaoMensalidadeRapida
+                      contaId={c.contaId}
+                      nomeCliente={c.conta ?? 'Cliente'}
+                      servicoAtual={c.plano}
+                      feeAtual={c.feeMensal}
+                      diaAtual={c.diaVencimento}
+                      rotuloBotao="Editar serviço / valor"
+                    />
+                  ) : null}
+                </div>
                 {podeMexer ? (
                   <AcoesContrato
                     contratoId={c.id}

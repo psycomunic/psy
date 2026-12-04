@@ -121,20 +121,40 @@ export async function reajustarContrato(
 
     const { data: atual } = await supabase
       .from('contrato')
-      .select('id, conta_id, plano, fee_mensal, inicio, reajuste, observacoes, fim')
+      .select('id, conta_id, plano, fee_mensal, dia_vencimento, inicio, reajuste, observacoes, fim')
       .eq('id', id)
       .maybeSingle();
 
     if (!atual) return { ok: false, mensagem: 'Contrato não encontrado.' };
     if (atual.fim) return { ok: false, mensagem: 'Este contrato já foi encerrado.' };
 
-    /* O reajuste começa depois do contrato que ele substitui. Antes
-       disso, o "encerra na véspera" daria a um contrato uma data de fim
-       anterior ao próprio início. */
-    if (a_partir_de <= (atual.inicio as string)) {
+    /* Se ainda não há faturas emitidas neste contrato ou a data escolhida é igual/anterior ao início,
+       atualiza direto sem encerrar nem criar vigência futura escondida. */
+    const { count: qtdFaturas } = await supabase
+      .from('fatura')
+      .select('id', { count: 'exact', head: true })
+      .eq('contrato_id', id);
+
+    if ((qtdFaturas ?? 0) === 0 || a_partir_de <= (atual.inicio as string)) {
+      const hoje = hojeBR();
+      const inicioAjustado =
+        a_partir_de <= hoje ? a_partir_de : (atual.inicio as string) > hoje ? `${hoje.slice(0, 7)}-01` : (atual.inicio as string);
+
+      const { error: eDireto } = await supabase
+        .from('contrato')
+        .update({
+          fee_mensal,
+          inicio: inicioAjustado,
+          ...(motivo ? { observacoes: motivo } : {}),
+        })
+        .eq('id', id);
+
+      if (eDireto) return { ok: false, mensagem: eDireto.message };
+
+      atualizar();
       return {
-        ok: false,
-        mensagem: `O reajuste tem de começar depois de ${atual.inicio}, que é o início do contrato atual.`,
+        ok: true,
+        mensagem: 'Valor mensal atualizado e já ativo no painel.',
       };
     }
 
@@ -151,6 +171,7 @@ export async function reajustarContrato(
       conta_id: atual.conta_id,
       plano: atual.plano,
       fee_mensal,
+      dia_vencimento: atual.dia_vencimento ?? 10,
       inicio: a_partir_de,
       reajuste: atual.reajuste,
       observacoes: motivo

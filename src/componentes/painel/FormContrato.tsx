@@ -52,10 +52,9 @@ function primeiroDoMesAtual() {
   return d.toISOString().slice(0, 10);
 }
 
-function primeiroDoMesQueVem() {
+function hojeIsoBR() {
   const agora = new Date(Date.now() - 3 * 60 * 60 * 1000);
-  const d = new Date(Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth() + 1, 1));
-  return d.toISOString().slice(0, 10);
+  return agora.toISOString().slice(0, 10);
 }
 
 function SeletorChipsServicos({
@@ -134,6 +133,7 @@ export function FormContrato({
   contaFixa?: { id: string; nome: string };
   bloqueado?: string;
 }) {
+  const router = useRouter();
   const [estado, acao, pendente] = useActionState<Resultado | null, FormData>(
     criarContrato,
     null,
@@ -144,7 +144,10 @@ export function FormContrato({
   const [ultimo, setUltimo] = useState(estado);
   if (estado !== ultimo) {
     setUltimo(estado);
-    if (estado?.ok) setAberto(false);
+    if (estado?.ok) {
+      setAberto(false);
+      router.refresh();
+    }
   }
 
   const confirmacao = estado?.ok ? (
@@ -503,6 +506,7 @@ export function AcoesContrato({
   automatica: boolean;
   diaVencimento: number;
 }) {
+  const router = useRouter();
   const [aba, setAba] = useState<null | 'reajuste' | 'fim'>(null);
   const [rReajuste, aReajuste, pReajuste] = useActionState<Resultado | null, FormData>(
     reajustarContrato,
@@ -518,7 +522,10 @@ export function AcoesContrato({
   const [visto, setVisto] = useState(feito);
   if (feito !== visto) {
     setVisto(feito);
-    if (feito) setAba(null);
+    if (feito) {
+      setAba(null);
+      router.refresh();
+    }
   }
 
   if (encerrado) {
@@ -590,7 +597,7 @@ export function AcoesContrato({
               name="a_partir_de"
               type="date"
               required
-              defaultValue={primeiroDoMesQueVem()}
+              defaultValue={hojeIsoBR()}
               className={`mt-2 ${campo}`}
             />
           </div>
