@@ -15,6 +15,11 @@ import { FormPerfilMetrica } from '../Formularios';
 import { criativosDaContaPeriodo } from '@/lib/ingestao/criativos';
 import { consultarSaldosMidia } from '@/lib/ingestao/saldos';
 import {
+  agruparCampanhasPorSubconta,
+  extrairSubcontaDeCampanha,
+  mapaSaldoMaisUrgentePorConta,
+} from '@/lib/dominio/subcontas-midia';
+import {
   Kpi,
   SeloSituacao,
   Progresso,
@@ -197,7 +202,8 @@ export async function Metricas({
   if (visaoCarteira) {
     const saldosCarteira =
       procedencia === 'banco' ? await consultarSaldosMidia({ notificarNoPainel: true }) : [];
-    const saldoPorConta = new Map(saldosCarteira.map((s) => [s.contaId, s]));
+    const { principalPorConta: saldoPorConta, todosPorConta: saldosPorCliente } =
+      mapaSaldoMaisUrgentePorConta(saldosCarteira);
 
     return (
       <>
@@ -273,6 +279,13 @@ export async function Metricas({
                             {saldo.diasRestantes !== null ? (
                               <span className="block text-[0.68rem] text-cinza">
                                 ~{saldo.diasRestantes.toFixed(1).replace('.', ',')} dias
+                                {(saldosPorCliente.get(c.id)?.length ?? 0) > 1
+                                  ? ` · ${saldosPorCliente.get(c.id)?.length} contas`
+                                  : ''}
+                              </span>
+                            ) : (saldosPorCliente.get(c.id)?.length ?? 0) > 1 ? (
+                              <span className="block text-[0.68rem] text-cinza">
+                                {saldosPorCliente.get(c.id)?.length} contas vinculadas
                               </span>
                             ) : null}
                           </div>
@@ -472,8 +485,8 @@ export async function Metricas({
         </p>
       ) : null}
 
-      {/* Cartão ao vivo de Saldo da Conta de Anúncios */}
-      {saldoMeta && !ehCliente ? (
+      {/* Cartão(ões) ao vivo de Saldo das Contas de Anúncios */}
+      {saldosConta.length === 1 && saldoMeta && !ehCliente ? (
         <div
           className={
             'mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-4 ' +
@@ -519,6 +532,67 @@ export async function Metricas({
                     ? '● Atenção à recarga'
                     : '● Saldo atualizado ao vivo'}
             </p>
+          </div>
+        </div>
+      ) : saldosConta.length > 1 && !ehCliente ? (
+        <div className="mt-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-mono text-[0.72rem] uppercase tracking-[0.14em] text-cinza">
+              Saldos Meta Ads por conta / vendedor ({saldosConta.length} contas monitoradas)
+            </p>
+            <Link
+              href={`/painel/contas?ficha=${conta.id}&aba=dados`}
+              className="text-xs font-semibold text-magenta-texto hover:underline"
+            >
+              Gerenciar contas vinculadas →
+            </Link>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {saldosConta.map((sc) => {
+              const corSc =
+                sc.nivel === 'zerado' || sc.nivel === 'critico'
+                  ? CORES_SITUACAO.critico
+                  : sc.nivel === 'atencao'
+                    ? CORES_SITUACAO.atencao
+                    : CORES_SITUACAO.saudavel;
+              return (
+                <div
+                  key={sc.adAccountId}
+                  className={
+                    'flex items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 ' +
+                    (sc.nivel === 'zerado'
+                      ? 'border-[#FB7185]/50 bg-[#FB7185]/10'
+                      : sc.nivel === 'critico'
+                        ? 'border-[#F97316]/50 bg-[#F97316]/10'
+                        : sc.nivel === 'atencao'
+                          ? 'border-[#FBBF24]/40 bg-[#FBBF24]/[0.07]'
+                          : 'border-fio bg-white/[0.02]')
+                  }
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-branco" title={sc.adAccountNome}>
+                      {sc.adAccountNome}
+                    </p>
+                    <p className="mt-0.5 truncate text-[0.7rem] text-cinza">{sc.resumo}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p
+                      className="tabular font-display text-lg font-extrabold tracking-[-0.02em]"
+                      style={{ color: corSc }}
+                    >
+                      {sc.modalidade === 'pre_pago' || sc.saldoDisponivel !== null
+                        ? dinheiroExato(sc.saldoDisponivel ?? 0)
+                        : sc.faturaAberta !== null
+                          ? dinheiroExato(sc.faturaAberta)
+                          : 'Cartão'}
+                    </p>
+                    <p className="font-mono text-[0.62rem] uppercase text-cinza">
+                      act_{sc.adAccountId.slice(-4)}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : null}
@@ -676,6 +750,101 @@ export async function Metricas({
         </Secao>
       ) : null}
 
+      {/* Desempenho consolidado por Vendedor / Subconta (clientes multi-conta como MY IPHONE) */}
+      {(() => {
+        const porVendedor = agruparCampanhasPorSubconta(campanhas);
+        if (porVendedor.length < 2) return null;
+
+        return (
+          <Secao
+            titulo="Desempenho por vendedor / conta de anúncio"
+            apoio="Consolida automaticamente todas as campanhas de cada vendedor vinculado neste cliente, permitindo comparar volume e custo por resultado lado a lado."
+          >
+            <Tabela>
+              <caption className="sr-only">Resultados consolidados por vendedor</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className={th}>Vendedor / Conta</th>
+                  <th scope="col" className={th}>Campanhas</th>
+                  <th scope="col" className={th}>Investimento</th>
+                  <th scope="col" className={th}>Cliques no link</th>
+                  <th scope="col" className={th}>Resultado principal</th>
+                  <th scope="col" className={th}>Custo / Eficiência</th>
+                </tr>
+              </thead>
+              <tbody>
+                {porVendedor.map((v) => {
+                  const resVolume =
+                    perfilEfetivo === 'leads'
+                      ? v.leadsCaptados
+                      : perfilEfetivo === 'ecommerce' || perfilEfetivo === 'vendas_midia'
+                        ? v.comprasAtribuidas
+                        : v.conversas > 0
+                          ? v.conversas
+                          : v.leadsCaptados;
+                  const resUnidade =
+                    perfilEfetivo === 'leads'
+                      ? 'leads'
+                      : perfilEfetivo === 'ecommerce' || perfilEfetivo === 'vendas_midia'
+                        ? 'compras'
+                        : v.conversas > 0 || perfilEfetivo === 'whatsapp'
+                          ? 'conversas'
+                          : 'leads';
+                  const custoUnit = resVolume > 0 ? v.investimento / resVolume : null;
+                  const dentroTeto =
+                    custoUnit !== null && conta.custoResultadoTeto
+                      ? custoUnit <= conta.custoResultadoTeto
+                      : null;
+
+                  return (
+                    <tr key={v.subconta}>
+                      <th scope="row" className={`${td} font-semibold text-branco`}>
+                        {v.subconta}
+                      </th>
+                      <td className={`${td} tabular text-xs text-cinza`}>
+                        {numero(v.campanhas)} {v.campanhas === 1 ? 'campanha' : 'campanhas'}
+                      </td>
+                      <td className={`${td} tabular font-semibold text-branco`}>
+                        {dinheiroExato(v.investimento)}
+                      </td>
+                      <td className={`${td} tabular text-xs text-neve`}>
+                        {numero(v.cliquesLink)}
+                      </td>
+                      <td className={`${td} tabular`}>
+                        <span className="font-semibold text-branco">{numero(resVolume)}</span>
+                        <span className="ml-1.5 text-xs text-cinza">{resUnidade}</span>
+                      </td>
+                      <td className={`${td} tabular`}>
+                        {custoUnit !== null ? (
+                          <span
+                            className="font-semibold"
+                            style={{
+                              color:
+                                dentroTeto === true
+                                  ? CORES_SITUACAO.saudavel
+                                  : dentroTeto === false
+                                    ? CORES_SITUACAO.critico
+                                    : undefined,
+                            }}
+                          >
+                            {dinheiroExato(custoUnit)}
+                            <span className="ml-1 text-xs font-normal text-cinza">
+                              / {resUnidade === 'conversas' ? 'conversa' : resUnidade === 'leads' ? 'lead' : 'compra'}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-cinza">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Tabela>
+          </Secao>
+        );
+      })()}
+
       {/* Desempenho por campanha e objetivo */}
       <Secao
         titulo="Desempenho por campanha"
@@ -702,14 +871,20 @@ export async function Metricas({
             <tbody>
               {campanhas.map((c) => {
                 const av = avaliarResultadoCampanha(c);
+                const { subconta, nomeLimpo } = extrairSubcontaDeCampanha(c.campanhaNome);
                 return (
                   <tr key={`${c.provedor}-${c.campanhaId}`}>
                     <th scope="row" className={`${td} max-w-[20rem] font-normal`}>
-                      <span className="block truncate font-semibold text-branco" title={c.campanhaNome}>
-                        {c.campanhaNome}
+                      <span className="block truncate font-semibold text-branco" title={nomeLimpo}>
+                        {nomeLimpo}
                       </span>
-                      <span className="mt-0.5 block font-mono text-[0.7rem] uppercase tracking-[0.12em] text-cinza">
-                        {nomeCanal(c.canal)}
+                      <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[0.7rem] uppercase tracking-[0.12em] text-cinza">
+                        {subconta ? (
+                          <span className="rounded bg-magenta/15 px-1.5 py-0.5 text-[0.65rem] font-semibold text-magenta-texto">
+                            {subconta}
+                          </span>
+                        ) : null}
+                        <span>{nomeCanal(c.canal)}</span>
                       </span>
                     </th>
                     <td className={td}>

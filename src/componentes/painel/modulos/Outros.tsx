@@ -13,6 +13,7 @@ import {
   contatosPrincipaisDasContas,
 } from '@/lib/dados/consultas';
 import { consultarSaldosMidia } from '@/lib/ingestao/saldos';
+import { mapaSaldoMaisUrgentePorConta } from '@/lib/dominio/subcontas-midia';
 import { diagnosticarRecargaCliente } from '@/lib/dominio/recarga-midia';
 import { Kpi, SeloSituacao, Progresso, AvisoProcedencia, Secao, Tabela, th, td } from '../base';
 import { CORES_SITUACAO } from '../paleta';
@@ -391,7 +392,7 @@ export async function Contas({ papel }: { papel: Papel }) {
   const podeEditarOperacao =
     ['administrador', 'gestor', 'operador', 'comercial'].includes(papel) && procedencia === 'banco';
   const podeEditarFinanceiro = podeVerFinanceiro && procedencia === 'banco';
-  const saldoPorConta = new Map(saldosMidia.map((s) => [s.contaId, s]));
+  const { principalPorConta: saldoPorConta } = mapaSaldoMaisUrgentePorConta(saldosMidia);
   const contratoPorConta = new Map<string, (typeof contratos)[number]>();
   for (const ct of contratos) {
     if (ct.fim && ct.fim < hoje) continue;

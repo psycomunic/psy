@@ -4,6 +4,13 @@ import { janela } from '@/lib/datas';
 import { abrirSegredo } from './credenciais';
 import { gravarMetricas } from './registrar';
 import type { LinhaMetrica, LinhaCampanha } from './csv';
+import {
+  aceitaMultiplasSubcontas,
+  lerSubcontasDeIdentificador,
+  prefixarCampanhaComSubconta,
+  somarLinhasMetricasDiarias,
+  type SubcontaMidia,
+} from '@/lib/dominio/subcontas-midia';
 import * as meta from './fontes/meta';
 import * as google from './fontes/google';
 import * as hospedi from './fontes/hospedi';
@@ -11,15 +18,12 @@ import * as hospedi from './fontes/hospedi';
 /**
  * A rotina que puxa o dado das APIs.
  *
- * O join entre integração, credencial e loja é feito AQUI, e não numa
- * view: uma view com colunas chamadas `segredo_da_agencia` seria uma
- * superfície nova expondo token, criada só para poupar um join. A
- * service role não passa por RLS, então a consulta abaixo enxerga o que
- * precisa sem que exista objeto de banco algum com essa forma.
- *
- * Cada integração é tratada de forma INDEPENDENTE. Uma conta com token
- * vencido não pode impedir as outras trinta de sincronizar, e é por
- * isso que o try/catch está dentro do laço, e não em volta dele.
+ * Suporta tanto clientes com 1 única conta de anúncios quanto operações
+ * multi-conta / multi-vendedor (ex.: MY IPHONE com várias contas Meta Ads
+ * independentes). Em clientes multi-conta, todas as subcontas ativas são
+ * consultadas em série, suas métricas diárias são SOMADAS por dia/canal
+ * antes da gravação idempotente em `metrica_diaria`, e cada campanha recebe
+ * a identificação da subconta/vendedor em `metrica_campanha`.
  */
 
 export type ResultadoDaFonte = {
@@ -31,10 +35,16 @@ export type ResultadoDaFonte = {
   mensagem: string;
 };
 
-/* O `select` precisa ser um literal único: concatenar quebra a
-   inferência de tipos do Supabase e tudo vira GenericStringError. */
 const SELECT_FILA =
-  'id, conta_id, provedor, identificador, janela_dias, ativa, ultima_sync_ok, segredo, credencial:credencial_id(id, segredo, configuracao, ativa), conta:conta_id(nome, situacao)';
+  'id, conta_id, provedor, identificador, janela_dias, ativa, ultima_sync_ok, segredo, credencial:credencial_id(id, rotulo, segredo, configuracao, ativa), conta:conta_id(nome, situacao)';
+
+type CredencialLinha = {
+  id: string;
+  rotulo?: string;
+  segredo: string | null;
+  configuracao: Record<string, unknown>;
+  ativa: boolean;
+};
 
 type Fila = {
   id: string;
@@ -44,17 +54,189 @@ type Fila = {
   janela_dias: number;
   ultima_sync_ok?: string | null;
   segredo: string | null;
-  credencial: { id: string; segredo: string | null; configuracao: Record<string, unknown>; ativa: boolean } | null;
+  credencial: CredencialLinha | null;
   conta: { nome: string; situacao: string } | null;
 };
+
+function pegarAbertos(c: Record<string, unknown>): Record<string, string> {
+  const fora: Record<string, string> = {};
+  for (const k of ['client_id', 'login_customer_id', 'email']) {
+    if (typeof c[k] === 'string' && c[k]) fora[k] = c[k] as string;
+  }
+  return fora;
+}
+
+function ordenarCredenciaisCandidatas(
+  sub: SubcontaMidia,
+  credPadrao: CredencialLinha | null,
+  todasDoProvedor: CredencialLinha[],
+): CredencialLinha[] {
+  const vistas = new Set<string>();
+  const ordem: CredencialLinha[] = [];
+
+  const empilhar = (c: CredencialLinha | null | undefined) => {
+    if (!c || !c.ativa || !c.segredo || vistas.has(c.id)) return;
+    vistas.add(c.id);
+    ordem.push(c);
+  };
+
+  if (sub.credencialId) {
+    empilhar(todasDoProvedor.find((c) => c.id === sub.credencialId));
+  }
+  empilhar(credPadrao);
+  for (const c of todasDoProvedor) {
+    empilhar(c);
+  }
+
+  return ordem;
+}
+
+function erroDePermissaoOuAcesso(mensagem: string): boolean {
+  return /\(#200\)|\(#100\)|\(#190\)|permission|not grant|access|autoriza/i.test(mensagem);
+}
+
+async function buscarSubcontaComFallback({
+  provedor,
+  sub,
+  de,
+  ate,
+  candidatas,
+}: {
+  provedor: 'meta_ads' | 'google_ads';
+  sub: SubcontaMidia;
+  de: string;
+  ate: string;
+  candidatas: CredencialLinha[];
+}): Promise<{ bruto: unknown; linhas: LinhaMetrica[]; campanhas: LinhaCampanha[] }> {
+  if (candidatas.length === 0) {
+    throw new Error(`A credencial da agência para ${provedor} não está configurada ou ativa.`);
+  }
+
+  let ultimoErro: Error | null = null;
+
+  for (let idx = 0; idx < candidatas.length; idx++) {
+    const cred = candidatas[idx];
+    const segredo = abrirSegredo(cred.segredo!);
+    const configuracao = cred.configuracao ?? {};
+
+    try {
+      if (provedor === 'meta_ads') {
+        const bruto = await meta.buscar({
+          segredo: segredo as unknown as meta.SegredoMeta,
+          identificador: sub.id,
+          de,
+          ate,
+        });
+        return {
+          bruto,
+          linhas: meta.mapear(bruto),
+          campanhas: meta.mapearCampanhas(bruto),
+        };
+      }
+
+      const bruto = await google.buscarAds({
+        segredo: {
+          ...(segredo as unknown as google.SegredoGoogle),
+          ...pegarAbertos(configuracao),
+        },
+        configuracao,
+        identificador: sub.id,
+        de,
+        ate,
+      });
+      return {
+        bruto,
+        linhas: google.mapearAds(bruto),
+        campanhas: google.mapearCampanhasAds(bruto),
+      };
+    } catch (e) {
+      ultimoErro = e as Error;
+      const podeTentarOutra = idx < candidatas.length - 1 && erroDePermissaoOuAcesso(ultimoErro.message);
+      if (!podeTentarOutra) break;
+    }
+  }
+
+  throw ultimoErro ?? new Error('Falha ao consultar a subconta de anúncios.');
+}
 
 async function buscarEMapear(
   f: Fila,
   de: string,
   ate: string,
-): Promise<{ bruto: unknown; linhas: LinhaMetrica[]; campanhas: LinhaCampanha[] }> {
+  credenciaisPorProvedor: Map<string, CredencialLinha[]>,
+): Promise<{
+  bruto: unknown;
+  linhas: LinhaMetrica[];
+  campanhas: LinhaCampanha[];
+  avisoParcial: string | null;
+}> {
   if (!f.identificador) {
     throw new Error('Falta o identificador da conta nesta integração.');
+  }
+
+  if (aceitaMultiplasSubcontas(f.provedor)) {
+    const provedorMulti = f.provedor as 'meta_ads' | 'google_ads';
+    const todasSubcontas = lerSubcontasDeIdentificador(f.identificador, provedorMulti);
+    const ativas = todasSubcontas.filter((s) => s.ativa);
+
+    if (ativas.length === 0) {
+      throw new Error('Todas as subcontas vinculadas estão pausadas.');
+    }
+
+    const credsDoProvedor = credenciaisPorProvedor.get(provedorMulti) ?? [];
+    const usarTagSubconta = todasSubcontas.length > 1 || Boolean(ativas[0]?.rotulo);
+
+    const todasLinhas: LinhaMetrica[] = [];
+    const todasCampanhas: LinhaCampanha[] = [];
+    const brutosPorSubconta: Record<string, unknown> = {};
+    const falhas: string[] = [];
+    let sucessos = 0;
+
+    for (const sub of ativas) {
+      const nomeSub = sub.rotulo || `Conta ${sub.id.slice(-4)}`;
+      const candidatas = ordenarCredenciaisCandidatas(sub, f.credencial, credsDoProvedor);
+
+      try {
+        const res = await buscarSubcontaComFallback({
+          provedor: provedorMulti,
+          sub,
+          de,
+          ate,
+          candidatas,
+        });
+
+        sucessos += 1;
+        brutosPorSubconta[sub.id] = res.bruto;
+        todasLinhas.push(...res.linhas);
+
+        for (const camp of res.campanhas) {
+          todasCampanhas.push({
+            ...camp,
+            campanha_nome: usarTagSubconta
+              ? prefixarCampanhaComSubconta(camp.campanha_nome, nomeSub)
+              : camp.campanha_nome,
+          });
+        }
+      } catch (e) {
+        falhas.push(`${nomeSub} (${sub.id}): ${(e as Error).message}`);
+      }
+    }
+
+    if (sucessos === 0) {
+      throw new Error(falhas.join(' | ') || 'Nenhuma subconta respondeu.');
+    }
+
+    const avisoParcial =
+      falhas.length > 0
+        ? `${sucessos}/${ativas.length} conta(s) sincronizadas. Falha em: ${falhas.join(' · ')}`
+        : null;
+
+    return {
+      bruto: todasSubcontas.length === 1 ? brutosPorSubconta[ativas[0].id] : brutosPorSubconta,
+      linhas: somarLinhasMetricasDiarias(todasLinhas),
+      campanhas: todasCampanhas,
+      avisoParcial,
+    };
   }
 
   const cifrado = f.credencial?.segredo;
@@ -69,35 +251,6 @@ async function buscarEMapear(
   const configuracao = f.credencial?.configuracao ?? {};
 
   switch (f.provedor) {
-    case 'meta_ads': {
-      const bruto = await meta.buscar({
-        segredo: segredo as unknown as meta.SegredoMeta,
-        identificador: f.identificador,
-        de,
-        ate,
-      });
-      return {
-        bruto,
-        linhas: meta.mapear(bruto),
-        campanhas: meta.mapearCampanhas(bruto),
-      };
-    }
-
-    case 'google_ads': {
-      const bruto = await google.buscarAds({
-        segredo: { ...(segredo as unknown as google.SegredoGoogle), ...pegarAbertos(configuracao) },
-        configuracao,
-        identificador: f.identificador,
-        de,
-        ate,
-      });
-      return {
-        bruto,
-        linhas: google.mapearAds(bruto),
-        campanhas: google.mapearCampanhasAds(bruto),
-      };
-    }
-
     case 'ga4': {
       const bruto = await google.buscarGa4({
         segredo: { ...(segredo as unknown as google.SegredoGoogle), ...pegarAbertos(configuracao) },
@@ -105,7 +258,7 @@ async function buscarEMapear(
         de,
         ate,
       });
-      return { bruto, linhas: google.mapearGa4(bruto), campanhas: [] };
+      return { bruto, linhas: google.mapearGa4(bruto), campanhas: [], avisoParcial: null };
     }
 
     case 'hospedi': {
@@ -122,61 +275,46 @@ async function buscarEMapear(
         bruto,
         linhas: hospedi.mapear(bruto, de, ate),
         campanhas: [],
+        avisoParcial: null,
       };
     }
 
     default:
-      /* Magazord, Shopify e as plataformas de loja entram por
-         `/api/ingestao` ou por planilha, e não por aqui. Dizer isso é
-         melhor do que falhar com "provedor desconhecido". */
       throw new Error(
         `Sem conector para "${f.provedor}". Esta fonte entra por planilha ou por /api/ingestao.`,
       );
   }
 }
 
-/** `client_id` e afins moram em `configuracao`, mas as funções da fonte
-    esperam tudo junto no segredo. */
-function pegarAbertos(c: Record<string, unknown>): Record<string, string> {
-  const fora: Record<string, string> = {};
-  for (const k of ['client_id', 'login_customer_id', 'email']) {
-    if (typeof c[k] === 'string' && c[k]) fora[k] = c[k] as string;
-  }
-  return fora;
-}
-
-/**
- * Sincroniza uma integração. Nunca lança: o erro vira resultado.
- *
- * É o `gravarMetricas` que abre e fecha a linha em `sincronizacao`, mas
- * ele só entra em cena depois da busca. Uma falha ANTES disso — token
- * vencido, conta sem permissão — não passaria por ele, e sumiria do
- * log justamente no caso em que o log é a única pista. Por isso o
- * `catch` grava a falha na mão.
- */
 export async function sincronizarUma(
   f: Fila,
   periodoCustom?: { de: string; ate: string },
+  credenciaisPorProvedor: Map<string, CredencialLinha[]> = new Map(),
 ): Promise<ResultadoDaFonte> {
   const contaNome = f.conta?.nome ?? 'loja';
-  /* Na primeira sincronização da conta (`ultima_sync_ok` nulo), busca 90 dias
-     para que os filtros de 14 dias, 30 dias, Este mês e Mês passado já tenham
-     histórico real sem depender do cron diário curto. */
   const diasPadrao = f.ultima_sync_ok ? (f.janela_dias ?? 7) : Math.max(f.janela_dias ?? 7, 90);
   const { de, ate } = periodoCustom ?? janela(diasPadrao);
 
   try {
-    const { bruto, linhas, campanhas } = await buscarEMapear(f, de, ate);
+    const { bruto, linhas, campanhas, avisoParcial } = await buscarEMapear(
+      f,
+      de,
+      ate,
+      credenciaisPorProvedor,
+    );
 
     if (linhas.length === 0 && campanhas.length === 0) {
-      await registrarFalha(f, de, ate, 'A fonte respondeu, mas sem nenhuma linha no período.');
+      const msgVazia = avisoParcial
+        ? `${avisoParcial} · As contas acessíveis não tiveram gasto no período.`
+        : 'A fonte respondeu, mas sem nenhuma linha no período.';
+      await registrarFalha(f, de, ate, msgVazia);
       return {
         integracaoId: f.id,
         contaNome,
         provedor: f.provedor,
         ok: false,
         gravadas: 0,
-        mensagem: 'Resposta vazia no período.',
+        mensagem: avisoParcial ?? 'Resposta vazia no período.',
       };
     }
 
@@ -189,13 +327,21 @@ export async function sincronizarUma(
       bruto,
     });
 
+    if (r.ok && avisoParcial) {
+      const supabase = clienteServico();
+      await supabase
+        .from('integracao')
+        .update({ ultimo_erro: avisoParcial })
+        .eq('id', f.id);
+    }
+
     return {
       integracaoId: f.id,
       contaNome,
       provedor: f.provedor,
       ok: r.ok,
       gravadas: r.gravadas,
-      mensagem: r.mensagem,
+      mensagem: avisoParcial ? `${r.mensagem} (${avisoParcial})` : r.mensagem,
     };
   } catch (e) {
     const msg = (e as Error).message;
@@ -234,14 +380,6 @@ async function registrarFalha(f: Fila, de: string, ate: string, erro: string) {
     .eq('id', f.id);
 }
 
-/**
- * Roda todas as integrações ativas, ou só as de uma loja.
- *
- * Em série, de propósito. Google Ads e Meta contam requisição por
- * minuto, e trinta chamadas simultâneas na virada da madrugada é o
- * jeito mais rápido de tomar bloqueio de taxa em todas as contas ao
- * mesmo tempo.
- */
 export async function sincronizar({
   contaId,
   integracaoId,
@@ -259,8 +397,30 @@ export async function sincronizar({
   if (contaId) consulta = consulta.eq('conta_id', contaId);
   if (integracaoId) consulta = consulta.eq('id', integracaoId);
 
-  const { data, error } = await consulta;
+  const [{ data, error }, { data: todasCreds }] = await Promise.all([
+    consulta,
+    supabase
+      .from('credencial_agencia')
+      .select('id, provedor, rotulo, segredo, configuracao, ativa')
+      .eq('ativa', true)
+      .not('segredo', 'is', null),
+  ]);
+
   if (error) throw new Error(error.message);
+
+  const credenciaisPorProvedor = new Map<string, CredencialLinha[]>();
+  for (const c of todasCreds ?? []) {
+    const prov = String(c.provedor ?? '');
+    const lista = credenciaisPorProvedor.get(prov) ?? [];
+    lista.push({
+      id: c.id as string,
+      rotulo: (c.rotulo as string) ?? undefined,
+      segredo: (c.segredo as string) ?? null,
+      configuracao: ((c.configuracao as Record<string, unknown>) ?? {}),
+      ativa: Boolean(c.ativa),
+    });
+    credenciaisPorProvedor.set(prov, lista);
+  }
 
   const fila = (data ?? []) as unknown as Fila[];
   const periodoCustom = de && ate ? { de, ate } : undefined;
@@ -268,7 +428,7 @@ export async function sincronizar({
   const resultados: ResultadoDaFonte[] = [];
   for (const f of fila) {
     if (f.conta && !['ativa', 'onboarding'].includes(f.conta.situacao)) continue;
-    resultados.push(await sincronizarUma(f, periodoCustom));
+    resultados.push(await sincronizarUma(f, periodoCustom, credenciaisPorProvedor));
   }
 
   return resultados;

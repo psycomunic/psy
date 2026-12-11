@@ -28,6 +28,10 @@ import { marca } from '@/conteudo/marca';
 import { whatsapp } from '@/conteudo/navegacao';
 import { urlAbsoluta } from '@/conteudo/site';
 import { BotaoImprimir } from './BotaoImprimir';
+import {
+  agruparCampanhasPorSubconta,
+  extrairSubcontaDeCampanha,
+} from '@/lib/dominio/subcontas-midia';
 
 export const dynamic = 'force-dynamic';
 
@@ -538,6 +542,74 @@ export default async function PaginaRelatorioPublico({
           </section>
         ) : null}
 
+        {/* Bloco 5.5: Resultado consolidado por Vendedor / Subconta quando houver múltiplas contas */}
+        {(() => {
+          if (!mostrar('campanhas') || r.snapshot.campanhas.length === 0) return null;
+          const porVendedor = agruparCampanhasPorSubconta(r.snapshot.campanhas);
+          if (porVendedor.length < 2) return null;
+
+          return (
+            <section className="mt-10 print:mt-7">
+              <h2 className="font-display text-xl font-extrabold tracking-[-0.03em] text-branco print:text-lg">
+                Resultado consolidado por vendedor
+              </h2>
+              <p className="mt-0.5 text-xs text-cinza">
+                Desempenho somado de cada conta/vendedor ativa no período selecionado.
+              </p>
+              <div className="mt-4 overflow-x-auto rounded-2xl border border-fio">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-fio bg-white/[0.02]">
+                      <th scope="col" className="px-4 py-3 font-mono text-[0.68rem] uppercase tracking-[0.12em] font-normal text-cinza">
+                        Vendedor / Conta
+                      </th>
+                      <th scope="col" className="px-3 py-3 text-right font-mono text-[0.68rem] uppercase tracking-[0.12em] font-normal text-cinza">
+                        Investido
+                      </th>
+                      <th scope="col" className="px-3 py-3 text-right font-mono text-[0.68rem] uppercase tracking-[0.12em] font-normal text-cinza">
+                        Cliques
+                      </th>
+                      <th scope="col" className="px-3 py-3 text-right font-mono text-[0.68rem] uppercase tracking-[0.12em] font-normal text-cinza">
+                        Resultado
+                      </th>
+                      <th scope="col" className="px-4 py-3 text-right font-mono text-[0.68rem] uppercase tracking-[0.12em] font-normal text-cinza">
+                        Custo por resultado
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {porVendedor.map((v) => {
+                      const vol = v.conversas > 0 ? v.conversas : v.leadsCaptados > 0 ? v.leadsCaptados : v.comprasAtribuidas;
+                      const unid = v.conversas > 0 ? 'conversas' : v.leadsCaptados > 0 ? 'leads' : 'compras';
+                      const custo = vol > 0 ? v.investimento / vol : null;
+                      return (
+                        <tr key={v.subconta} className="border-t border-fio">
+                          <th scope="row" className="px-4 py-3 font-semibold text-branco">
+                            {v.subconta}
+                          </th>
+                          <td className="tabular px-3 py-3 text-right font-semibold text-branco">
+                            {dinheiroExato(v.investimento)}
+                          </td>
+                          <td className="tabular px-3 py-3 text-right text-neve">
+                            {numero(v.cliquesLink)}
+                          </td>
+                          <td className="tabular px-3 py-3 text-right">
+                            <span className="font-semibold text-branco">{numero(vol)}</span>{' '}
+                            <span className="text-cinza">{unid}</span>
+                          </td>
+                          <td className="tabular px-4 py-3 text-right font-semibold text-neve">
+                            {custo !== null ? dinheiroExato(custo) : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          );
+        })()}
+
         {/* Bloco 6: Desempenho por campanha (tabela calibrada para caber inteira na folha A4) */}
         {mostrar('campanhas') && r.snapshot.campanhas.length > 0 ? (
           <section className="mt-10 print:mt-7">
@@ -577,14 +649,20 @@ export default async function PaginaRelatorioPublico({
                 <tbody>
                   {r.snapshot.campanhas.map((c) => {
                     const av = avaliarResultadoCampanha(c);
+                    const { subconta, nomeLimpo } = extrairSubcontaDeCampanha(c.campanhaNome);
                     return (
                       <tr key={`${c.provedor}-${c.campanhaId}`} className="border-t border-fio">
                         <th scope="row" className="max-w-[15rem] px-4 py-3 font-normal break-words">
                           <span className="block font-semibold text-branco leading-snug">
-                            {c.campanhaNome}
+                            {nomeLimpo}
                           </span>
-                          <span className="mt-0.5 block font-mono text-[0.62rem] uppercase tracking-[0.1em] text-cinza">
-                            {nomeCanal(c.canal)}
+                          <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[0.62rem] uppercase tracking-[0.1em] text-cinza">
+                            {subconta ? (
+                              <span className="rounded bg-magenta/15 px-1.5 py-0.5 font-semibold text-magenta-texto">
+                                {subconta}
+                              </span>
+                            ) : null}
+                            <span>{nomeCanal(c.canal)}</span>
                           </span>
                         </th>
                         <td className="px-3 py-3 text-neve">

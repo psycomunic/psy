@@ -10,6 +10,7 @@ import {
 } from '@/lib/dados/consultas';
 import { resumoDaOperacao, atividadeRecente } from '@/lib/dados/operacao';
 import { consultarSaldosMidia } from '@/lib/ingestao/saldos';
+import { mapaSaldoMaisUrgentePorConta } from '@/lib/dominio/subcontas-midia';
 import { diagnosticarRecargaCliente, type UrgenciaRecarga } from '@/lib/dominio/recarga-midia';
 import { SeloSituacao, AvisoProcedencia, Progresso } from '../base';
 import { Anel, Numero, Bloco, Pendencia, Atalho, LinhaDoTempo } from '../Painel';
@@ -97,7 +98,8 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
   const hojeIso = hojeBR();
   const podeEditarOperacao =
     ['administrador', 'gestor', 'operador', 'comercial'].includes(papel) && procedencia === 'banco';
-  const saldoPorConta = new Map(saldosMidia.map((s) => [s.contaId, s]));
+  const { principalPorConta: saldoPorConta, todosPorConta: saldosPorCliente } =
+    mapaSaldoMaisUrgentePorConta(saldosMidia);
 
   const PESO_URGENCIA_RECARGA: Record<UrgenciaRecarga, number> = {
     pedir_hoje: 0,
@@ -619,12 +621,17 @@ export async function Visao({ papel, nome }: { papel: Papel; nome?: string | nul
                           <p className="mt-0.5 truncate text-xs text-cinza">
                             {s ? (
                               <>
-                                Saldo:{' '}
+                                {(saldosPorCliente.get(c.id)?.length ?? 0) > 1
+                                  ? `${s.adAccountNome}: `
+                                  : 'Saldo: '}
                                 <strong className="tabular font-semibold text-neve">
                                   {s.modalidade === 'pre_pago' || s.saldoDisponivel !== null
                                     ? dinheiroExato(s.saldoDisponivel ?? 0)
                                     : 'Pós-pago'}
                                 </strong>
+                                {(saldosPorCliente.get(c.id)?.length ?? 0) > 1
+                                  ? ` (+${(saldosPorCliente.get(c.id)?.length ?? 1) - 1} contas)`
+                                  : ''}
                                 {diag.dataZeraRotulo ? ` · zera ${diag.dataZeraRotulo}` : ''}
                               </>
                             ) : (

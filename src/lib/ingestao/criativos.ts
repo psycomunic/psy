@@ -2,18 +2,23 @@ import 'server-only';
 import { bancoConfigurado } from '@/lib/supabase/ambiente';
 import { clienteServico } from '@/lib/supabase/servico';
 import { abrirSegredo } from './credenciais';
+import {
+  lerSubcontasDeIdentificador,
+  prefixarCampanhaComSubconta,
+} from '@/lib/dominio/subcontas-midia';
 import * as meta from './fontes/meta';
-import type { CriativoResumo } from '@/lib/dados/tipos';
+import type { CriativoResumo, StatusCriativo } from '@/lib/dados/tipos';
+
+const PESO_ORDEM_STATUS: Record<StatusCriativo, number> = {
+  erro: 0,
+  ativo: 1,
+  em_analise: 2,
+  pausado: 3,
+};
 
 /**
- * Busca os criativos com miniatura e status em tempo real para uma conta.
- *
- * Por que não gravamos URLs `fbcdn.net` em coluna permanente do Postgres?
- * A Meta assina cada URL de imagem/miniatura com expiração curta (`oe=...`).
- * Guardar o link estático faria as miniaturas quebrarem poucos dias depois.
- * Aqui lemos direto da Graph API com cache de servidor de 5 minutos, sempre
- * renovando as assinaturas de CDN e refletindo na hora se algum anúncio foi
- * pausado ou reprovado.
+ * Busca os criativos com miniatura e status em tempo real para uma conta,
+ * agregando todas as subcontas Meta Ads ativas (ex.: múltiplos vendedores).
  */
 export async function criativosDaContaPeriodo(
   contaId: string,
@@ -24,31 +29,82 @@ export async function criativosDaContaPeriodo(
 
   try {
     const supabase = clienteServico();
-    const { data: integracao } = await supabase
-      .from('integracao')
-      .select('identificador, ativa, credencial:credencial_id(segredo, ativa)')
-      .eq('conta_id', contaId)
-      .eq('provedor', 'meta_ads')
-      .eq('ativa', true)
-      .maybeSingle();
+    const [{ data: integracoes }, { data: todasCredsMeta }] = await Promise.all([
+      supabase
+        .from('integracao')
+        .select('identificador, ativa, credencial_id')
+        .eq('conta_id', contaId)
+        .eq('provedor', 'meta_ads')
+        .eq('ativa', true),
+      supabase
+        .from('credencial_agencia')
+        .select('id, segredo, ativa')
+        .eq('provedor', 'meta_ads')
+        .eq('ativa', true)
+        .not('segredo', 'is', null),
+    ]);
 
+    if (!integracoes || integracoes.length === 0) return [];
+    const credsValidas = (todasCredsMeta ?? []) as {
+      id: string;
+      segredo: string;
+      ativa: boolean;
+    }[];
+    if (credsValidas.length === 0) return [];
+
+    const integracao = integracoes[0];
     if (!integracao?.identificador) return [];
 
-    const cred = integracao.credencial as unknown as {
-      segredo: string | null;
-      ativa: boolean;
-    } | null;
+    const todasSub = lerSubcontasDeIdentificador(integracao.identificador as string, 'meta_ads');
+    const ativas = todasSub.filter((s) => s.ativa);
+    if (ativas.length === 0) return [];
 
-    if (!cred?.segredo || !cred.ativa) return [];
+    const usarTagSubconta = todasSub.length > 1 || Boolean(ativas[0]?.rotulo);
 
-    const segredo = abrirSegredo(cred.segredo) as unknown as meta.SegredoMeta;
-    if (!segredo?.access_token) return [];
+    const listas = await Promise.all(
+      ativas.map(async (sub) => {
+        const candidatos = [
+          sub.credencialId ?? null,
+          (integracao.credencial_id as string | null) ?? null,
+          ...credsValidas.map((c) => c.id),
+        ].filter((v): v is string => Boolean(v));
 
-    return await meta.buscarCriativos({
-      segredo,
-      identificador: integracao.identificador as string,
-      de,
-      ate,
+        for (const credId of [...new Set(candidatos)]) {
+          const cred = credsValidas.find((c) => c.id === credId);
+          if (!cred?.segredo) continue;
+
+          try {
+            const segredo = abrirSegredo(cred.segredo) as unknown as meta.SegredoMeta;
+            if (!segredo?.access_token) continue;
+
+            const lista = await meta.buscarCriativos({
+              segredo,
+              identificador: sub.id,
+              de,
+              ate,
+            });
+
+            if (lista.length > 0) {
+              const tag = sub.rotulo || `Conta ${sub.id.slice(-4)}`;
+              return usarTagSubconta
+                ? lista.map((c) => ({
+                    ...c,
+                    campanhaNome: prefixarCampanhaComSubconta(c.campanhaNome, tag),
+                  }))
+                : lista;
+            }
+          } catch {
+            /* tenta próxima credencial */
+          }
+        }
+        return [] as CriativoResumo[];
+      }),
+    );
+
+    return listas.flat().sort((a, b) => {
+      const diffStatus = PESO_ORDEM_STATUS[a.status] - PESO_ORDEM_STATUS[b.status];
+      if (diffStatus !== 0) return diffStatus;
+      return b.investimento - a.investimento || b.impressoes - a.impressoes;
     });
   } catch (e) {
     console.warn('criativosDaContaPeriodo:', (e as Error).message);

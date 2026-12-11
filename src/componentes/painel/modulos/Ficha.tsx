@@ -24,7 +24,14 @@ import { FormContrato, AcoesContrato, BotaoMensalidadeRapida } from '../FormCont
 import { FormCobrancaAvulsa } from '../FormFinanceiro';
 import { FormInteracao } from '../FormInteracao';
 import { FormImportar } from '../FormImportar';
-import { FormFonte, BotaoSincronizar, BotaoDesvincular } from '../FormFonte';
+import { FormFonte, BotaoSincronizar, BotaoDesvincular, ListaSubcontasIntegracao } from '../FormFonte';
+import { listarCredenciais } from '@/lib/ingestao/credenciais';
+import {
+  aceitaMultiplasSubcontas,
+  extrairSubcontaDeCampanha,
+  lerSubcontasDeIdentificador,
+  resumirSubcontasParaExibicao,
+} from '@/lib/dominio/subcontas-midia';
 import {
   FormMetaRapidaFicha,
   ChecklistOnboardingFicha,
@@ -349,7 +356,7 @@ export async function Ficha({
 
           <div className="cartao p-4">
             <p className="font-mono text-[0.68rem] uppercase tracking-[0.14em] text-cinza">
-              Saldo Meta Ads
+              Saldo Meta Ads{saldosMidia.length > 1 ? ` · ${saldosMidia.length} contas` : ''}
             </p>
             {saldoConta ? (
               <>
@@ -358,7 +365,12 @@ export async function Ficha({
                     ? dinheiroExato(saldoConta.saldoDisponivel ?? 0)
                     : 'Pós-pago'}
                 </p>
-                <p className="mt-1.5 text-xs font-semibold" style={{ color: corSaldo }}>
+                {saldosMidia.length > 1 ? (
+                  <p className="mt-1 truncate text-[0.72rem] font-semibold text-neve">
+                    {saldoConta.adAccountNome}
+                  </p>
+                ) : null}
+                <p className="mt-1 text-xs font-semibold" style={{ color: corSaldo }}>
                   ● {saldoConta.resumo}
                 </p>
                 {saldoConta.gastoMedioDiario > 0 ? (
@@ -428,7 +440,9 @@ export async function Ficha({
             ehCliente={ehCliente}
           />
         ) : null}
-        {abaEfetiva === 'dados' ? <AbaDados contaId={conta.id} papel={papel} /> : null}
+        {abaEfetiva === 'dados' ? (
+          <AbaDados contaId={conta.id} papel={papel} saldosMidia={saldosMidia} />
+        ) : null}
         {abaEfetiva === 'contrato' ? (
           <AbaContrato contaId={conta.id} nomeDaConta={conta.nome} papel={papel} />
         ) : null}
@@ -929,14 +943,17 @@ async function AbaVisao360({
                             ? `CPC ${dinheiroExato(c.cpc)}`
                             : null;
 
+                    const { subconta, nomeLimpo } = extrairSubcontaDeCampanha(c.campanhaNome);
+
                     return (
                       <li key={`${c.provedor}-${c.campanhaId}`} className="py-3 first:pt-0 last:pb-0">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold text-branco">
-                              {c.campanhaNome}
+                              {nomeLimpo}
                             </p>
                             <p className="mt-0.5 font-mono text-[0.68rem] uppercase tracking-[0.12em] text-cinza">
+                              {subconta ? `${subconta} · ` : ''}
                               {c.canal} · {c.objetivo}
                               {c.statusCampanha ? ` · ${c.statusCampanha}` : ''}
                             </p>
@@ -1578,15 +1595,28 @@ const quando = (iso: string | null) =>
       })
     : 'nunca';
 
-async function AbaDados({ contaId, papel }: { contaId: string; papel: Papel }) {
-  const [{ dados: frescor }, { dados: conexoes }, { dados: rodadas }] = await Promise.all([
-    frescorDaConta(contaId),
-    integracoesDaConta(contaId),
-    sincronizacoesDaConta(contaId),
-  ]);
+async function AbaDados({
+  contaId,
+  papel,
+  saldosMidia = [],
+}: {
+  contaId: string;
+  papel: Papel;
+  saldosMidia?: Awaited<ReturnType<typeof consultarSaldosMidia>>;
+}) {
+  const ehAdmin = papel === 'administrador';
+  const [{ dados: frescor }, { dados: conexoes }, { dados: rodadas }, todasCreds] =
+    await Promise.all([
+      frescorDaConta(contaId),
+      integracoesDaConta(contaId),
+      sincronizacoesDaConta(contaId),
+      ehAdmin ? listarCredenciais() : Promise.resolve([]),
+    ]);
 
   const podeImportar = pode(papel, 'metricas', 'editar');
-  const ehAdmin = papel === 'administrador';
+  const credenciaisMeta = todasCreds
+    .filter((c) => c.provedor === 'meta_ads' && c.ativa && c.temSegredo)
+    .map((c) => ({ id: c.id, rotulo: c.rotulo }));
 
   return (
     <>
@@ -1628,12 +1658,13 @@ async function AbaDados({ contaId, papel }: { contaId: string; papel: Papel }) {
             Nenhuma conexão cadastrada. Vincule abaixo ou importe planilha CSV.
           </p>
         ) : (
-          <ul className="grid gap-3 md:grid-cols-2">
+          <ul className="grid gap-3">
             {conexoes.map((c) => {
               const s = SINAL[c.estado];
+              const subcontas = lerSubcontasDeIdentificador(c.identificador, c.provedor);
               return (
                 <li key={c.id} className="cartao p-5">
-                  <div className="flex items-baseline justify-between gap-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-4">
                     <p className="font-semibold text-branco">{c.provedor}</p>
                     <p className="text-xs font-semibold" style={{ color: s.cor }}>
                       <span aria-hidden className="mr-1">{s.forma}</span>
@@ -1641,9 +1672,10 @@ async function AbaDados({ contaId, papel }: { contaId: string; papel: Papel }) {
                     </p>
                   </div>
                   <p className="mt-2 font-mono text-[0.75rem] uppercase tracking-[0.12em] text-cinza">
-                    {c.identificador ?? 'sem identificador'} · janela de {c.janelaDias} dias
+                    {resumirSubcontasParaExibicao(c.identificador, c.provedor)} · janela de{' '}
+                    {c.janelaDias} dias
                   </p>
-                  <p className="mt-3 text-sm text-cinza">
+                  <p className="mt-2 text-sm text-cinza">
                     Última vez sem erro: {quando(c.ultimaSyncOk)}
                   </p>
                   {c.ultimoErro ? (
@@ -1651,9 +1683,27 @@ async function AbaDados({ contaId, papel }: { contaId: string; papel: Papel }) {
                       {c.ultimoErro}
                     </p>
                   ) : null}
+
+                  {aceitaMultiplasSubcontas(c.provedor) ? (
+                    <ListaSubcontasIntegracao
+                      integracaoId={c.id}
+                      provedor={c.provedor}
+                      subcontas={subcontas}
+                      saldos={c.provedor === 'meta_ads' ? saldosMidia : []}
+                      ehAdmin={ehAdmin}
+                    />
+                  ) : null}
+
                   {ehAdmin ? (
                     <p className="mt-4 border-t border-fio pt-3">
-                      <BotaoDesvincular id={c.id} />
+                      <BotaoDesvincular
+                        id={c.id}
+                        rotulo={
+                          subcontas.length > 1
+                            ? `Desvincular todas as ${subcontas.length} contas desta fonte`
+                            : 'Desvincular fonte'
+                        }
+                      />
                     </p>
                   ) : null}
                 </li>
@@ -1665,10 +1715,10 @@ async function AbaDados({ contaId, papel }: { contaId: string; papel: Papel }) {
 
       {ehAdmin ? (
         <Secao
-          titulo="Nova fonte"
-          apoio="Vincule Meta Ads, Google Ads, GA4 ou Hospedi para sincronização diária automática."
+          titulo="Adicionar ou vincular contas"
+          apoio="Adicione 1 ou várias contas de vendedores (ex.: MY IPHONE) para sincronização diária consolidada e leitura separada por vendedor."
         >
-          <FormFonte contaId={contaId} />
+          <FormFonte contaId={contaId} credenciaisMeta={credenciaisMeta} />
         </Secao>
       ) : null}
 

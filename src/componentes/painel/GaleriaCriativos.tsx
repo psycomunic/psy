@@ -10,6 +10,7 @@ import {
   diagnosticarCriativos,
   type AvaliacaoCriativo,
 } from '@/lib/dominio/diagnostico-criativos';
+import { extrairSubcontaDeCampanha } from '@/lib/dominio/subcontas-midia';
 import {
   dinheiroExato,
   contagemCurta,
@@ -362,13 +363,23 @@ export function GaleriaCriativos({
                   >
                     {c.nome}
                   </h3>
-                  <p
-                    className="mt-0.5 truncate text-xs text-cinza"
-                    title={`${c.campanhaNome}${c.conjuntoNome ? ` · ${c.conjuntoNome}` : ''}`}
-                  >
-                    {c.campanhaNome}
-                    {c.conjuntoNome ? ` · ${c.conjuntoNome}` : ''}
-                  </p>
+                  {(() => {
+                    const { subconta, nomeLimpo } = extrairSubcontaDeCampanha(c.campanhaNome);
+                    return (
+                      <p
+                        className="mt-0.5 truncate text-xs text-cinza"
+                        title={`${subconta ? `${subconta} · ` : ''}${nomeLimpo}${c.conjuntoNome ? ` · ${c.conjuntoNome}` : ''}`}
+                      >
+                        {subconta ? (
+                          <span className="mr-1.5 rounded bg-magenta/15 px-1.5 py-0.5 font-mono text-[0.65rem] font-semibold text-magenta-texto">
+                            {subconta}
+                          </span>
+                        ) : null}
+                        {nomeLimpo}
+                        {c.conjuntoNome ? ` · ${c.conjuntoNome}` : ''}
+                      </p>
+                    );
+                  })()}
                 </div>
 
                 <div className="space-y-3">
@@ -480,10 +491,18 @@ export function GaleriaCriativos({
                         <h3 className="font-display text-lg font-extrabold text-branco">
                           {selecionado.nome}
                         </h3>
-                        <p className="mt-1 text-xs text-cinza">
-                          {selecionado.campanhaNome}
-                          {selecionado.conjuntoNome ? ` · ${selecionado.conjuntoNome}` : ''}
-                        </p>
+                        {(() => {
+                          const { subconta, nomeLimpo } = extrairSubcontaDeCampanha(
+                            selecionado.campanhaNome,
+                          );
+                          return (
+                            <p className="mt-1 text-xs text-cinza">
+                              {subconta ? `${subconta} · ` : ''}
+                              {nomeLimpo}
+                              {selecionado.conjuntoNome ? ` · ${selecionado.conjuntoNome}` : ''}
+                            </p>
+                          );
+                        })()}
                         <p className="mt-1 font-mono text-[0.68rem] uppercase tracking-[0.12em] text-magenta-texto">
                           {rotuloObjetivoCampanha[selecionado.objetivo]} · {ROTULO_FORMATO[selecionado.formato]}
                         </p>

@@ -503,9 +503,13 @@ export async function dispararAlertasSaldoWhatsapp(
       };
     }
 
-    const chavesDesejadas = saldosUrgentes.map(
-      (s) => `saldo_${s.nivel}:${s.contaId}:${hoje}`,
-    );
+    const chaveSaldo = (s: SaldoContaMidia) =>
+      `saldo_${s.nivel}:${s.contaId}:${s.adAccountId}:${hoje}`;
+
+    const chavesDesejadas = saldosUrgentes.flatMap((s) => [
+      chaveSaldo(s),
+      `saldo_${s.nivel}:${s.contaId}:${hoje}`,
+    ]);
 
     /* 1. Checa na tabela `whatsapp_enviado` (quando a migração 0052 está aplicada) */
     const jaEnviadas = new Set<string>();
@@ -532,7 +536,9 @@ export async function dispararAlertasSaldoWhatsapp(
     }
 
     pendentes = saldosUrgentes.filter(
-      (s) => !jaEnviadas.has(`saldo_${s.nivel}:${s.contaId}:${hoje}`),
+      (s) =>
+        !jaEnviadas.has(`saldo_${s.nivel}:${s.contaId}:${s.adAccountId}:${hoje}`) &&
+        !jaEnviadas.has(`saldo_${s.nivel}:${s.contaId}:${hoje}`),
     );
 
     if (pendentes.length === 0) {
@@ -577,16 +583,18 @@ export async function dispararAlertasSaldoWhatsapp(
   }
 
   if (!ehTeste && pendentes.length > 0) {
-    const novasChaves = pendentes.map((s) => `saldo_${s.nivel}:${s.contaId}:${hoje}`);
+    const novasChaves = pendentes.map(
+      (s) => `saldo_${s.nivel}:${s.contaId}:${s.adAccountId}:${hoje}`,
+    );
 
     await supabase
       .from('whatsapp_enviado')
       .upsert(
         pendentes.map((s) => ({
           tipo: 'saldo_midia',
-          chave: `saldo_${s.nivel}:${s.contaId}:${hoje}`,
+          chave: `saldo_${s.nivel}:${s.contaId}:${s.adAccountId}:${hoje}`,
           destino: cfg.destinatario,
-          resumo: `${s.contaNome}: R$ ${(s.saldoDisponivel ?? 0).toFixed(2)}`,
+          resumo: `${s.contaNome} (${s.adAccountNome}): R$ ${(s.saldoDisponivel ?? 0).toFixed(2)}`,
           provedor: cfg.modo,
           provedor_id: resultado.id ?? null,
           status: 'enviado',
